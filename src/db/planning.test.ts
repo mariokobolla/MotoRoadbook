@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { createBackup, MotoRoadbookDatabase } from './database'
-import { adoptPearlChain, deleteRoutepoint, deleteStage, deleteTrip, importIdeas, loadStandardChecklist, savePearlChain, saveRoutepoint, saveStage, saveTrip } from './planning'
+import { adoptPearlChain, deleteRoutepoint, deleteStage, deleteTrip, importIdeas, loadStandardChecklist, savePearlChain, saveRoutepoint, saveRoutepointPosition, saveStage, saveTrip } from './planning'
 import { COUNTRY_REFERENCE_SCOPE, referenceCountries } from './countries'
 import { seedRoutepoints, seedStages, seedTrip } from './seed'
 import { addCalendarDays, previewDays } from '../lib/stageCutter'
 import type { PearlChainPlan } from '../types/tour'
+import { getUndoHistory } from './undo'
 
 const databases: MotoRoadbookDatabase[] = []
 async function openDatabase() {
@@ -20,6 +21,41 @@ const plan: PearlChainPlan = {
 }
 
 describe('atomic planning operations', () => {
+  it('corrects only position / Maps link, optionally appends POI notes and undoes them without losing newer metadata', async () => {
+    const database = await openDatabase(), original = seedRoutepoints[0]!
+    const before = (await createBackup(database)).data
+    await database.routepoints.update(original.id, { name: 'Neuer Name', description: 'Neuere Beschreibung' })
+    const corrected = await saveRoutepointPosition(original, { lat: 42.7, lon: 22.3 }, 'OSM: Parkplatz · 24/7', database)
+    expect(corrected).toMatchObject({ name: 'Neuer Name', lat: 42.7, lon: 22.3, description: 'Neuere Beschreibung\n\nOSM: Parkplatz · 24/7', googleMapsUrl: 'https://www.google.com/maps/search/?api=1&query=42.7,22.3&hl=de' })
+    expect((await createBackup(database)).data.stages).toEqual(before.stages)
+    expect((await createBackup(database)).data.accommodations).toEqual(before.accommodations)
+    expect(getUndoHistory(database).getSnapshot()).toMatchObject({ count: 1, label: 'Zielposition justiert' })
+    await database.routepoints.update(original.id, { name: 'Noch neuerer Name' })
+    await getUndoHistory(database).undo()
+    expect(await database.routepoints.get(original.id)).toEqual({ ...original, name: 'Noch neuerer Name', description: 'Neuere Beschreibung' })
+    await saveRoutepointPosition(original, { lat: 43.4, lon: 17.9 }, '', database)
+    expect((await database.routepoints.get(original.id))?.description).toBe('Neuere Beschreibung')
+    database.close(); await database.open()
+    expect((await database.routepoints.get(original.id))?.lat).toBe(43.4)
+  })
+  it('rejects stale, foreign, missing or invalid position updates without adding history', async () => {
+    const database = await openDatabase(), point = seedRoutepoints[0]!
+    await expect(saveRoutepointPosition(point, { lat: 91, lon: 0 }, '', database)).rejects.toThrow(/GPS/)
+    await database.trips.add({ ...seedTrip, id: 'foreign-trip' })
+    await expect(saveRoutepointPosition({ ...point, tripId: 'foreign-trip' }, { lat: 0, lon: 0 }, '', database)).rejects.toThrow(/gehört nicht/)
+    await expect(saveRoutepointPosition({ ...point, id: 'missing' }, { lat: 0, lon: 0 }, '', database)).rejects.toThrow(/gelöscht/)
+    await database.routepoints.update(point.id, { lat: 44 })
+    await expect(saveRoutepointPosition(point, { lat: 43, lon: 18 }, '', database)).rejects.toThrow(/zwischenzeitlich/)
+    expect((await database.routepoints.get(point.id))?.lat).toBe(44)
+    expect(getUndoHistory(database).getSnapshot().count).toBe(0)
+  })
+  it('rolls back coordinate / description changes on a write failure and records no Undo action', async () => {
+    const database = await openDatabase(), point = seedRoutepoints[0]!, before = (await createBackup(database)).data
+    database.routepoints.hook('updating', () => { throw new Error('GPS-Schreibfehler') })
+    await expect(saveRoutepointPosition(point, { lat: 0, lon: 0 }, 'POI-Notiz', database)).rejects.toThrow(/Schreibfehler/)
+    expect((await createBackup(database)).data).toEqual(before)
+    expect(getUndoHistory(database).getSnapshot().count).toBe(0)
+  })
   it('creates and edits trips with normalized country codes, preserving archived country notes and the latest chain', async () => {
     const database = await openDatabase()
     const created = await saveTrip({ ...seedTrip, id: 'new-trip', name: ' Meine Reise ', countryCodes: ['ch', 'CHE', 'ge', 'XYZ'] }, true, database)

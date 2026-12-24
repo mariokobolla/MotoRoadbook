@@ -5,6 +5,7 @@ import { mapsCheckUrl, validCoordinates } from '../lib/geo'
 import { parseIdeaValues } from '../lib/ideaImport'
 import { saveRoutepoint } from '../db/planning'
 import type { Routepoint } from '../types/tour'
+import { SmartGpsInput } from './SmartGpsInput'
 
 export function RoutepointForm({ tripId, point, onClose, onSaved }: { tripId: string; point?: Routepoint; onClose: () => void; onSaved: () => void }) {
   const [form, setForm] = useState(() => ({
@@ -30,6 +31,7 @@ export function RoutepointForm({ tripId, point, onClose, onSaved }: { tripId: st
     <fieldset className="story-fields" disabled={busy}>
       <label className="story-field">Name<input required value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label>
       <label className="story-field">Kategorie<select value={form.category} onChange={(event) => setForm({ ...form, category: event.target.value as Routepoint['category'] })}>{Object.entries(categoryLabels).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
+      <SmartGpsInput disabled={busy} onCoordinates={({ lat, lon }) => setForm((current) => ({ ...current, lat: String(lat), lon: String(lon) }))} />
       <div className="story-input-grid"><label className="story-field">Breitengrad (lat)<input type="number" step="any" min="-90" max="90" required value={form.lat} onChange={(event) => setForm({ ...form, lat: event.target.value })} /></label><label className="story-field">Längengrad (lon)<input type="number" step="any" min="-180" max="180" required value={form.lon} onChange={(event) => setForm({ ...form, lon: event.target.value })} /></label></div>
       <label className="story-field">Verweildauer in Minuten<input type="number" step="any" min="0" required value={form.stayMinutes} onChange={(event) => setForm({ ...form, stayMinutes: event.target.value })} /></label>
       <label className="story-field">Warum bin ich hier / Was gibt es zu sehen?<textarea rows={4} value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} /></label>

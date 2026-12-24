@@ -17,6 +17,10 @@ describe('explicit OpenStreetMap Overpass search', () => {
     expect(query).toContain('out center tags')
     const fuel = buildOverpassQuery({ lat: 43, lon: 18 }, 10, 'fuel')
     expect(fuel).toContain('around:10000'); expect(fuel).toContain('"fuel"'); expect(fuel).not.toContain('cafe')
+    const snap = buildOverpassQuery({ lat: 42.7, lon: 22.3 }, 2, 'snap')
+    expect(snap).toContain('around:2000,42.7,22.3')
+    expect(snap).toContain('parking|cafe|restaurant|fuel')
+    expect(snap).toContain('["tourism"="viewpoint"]')
     expect(() => buildOverpassQuery({ lat: 999, lon: 18 }, 5, 'fuel')).toThrow()
     expect(() => buildOverpassQuery({ lat: 43, lon: 18 }, 100, 'fuel')).toThrow(/Radius/)
   })
@@ -31,6 +35,7 @@ describe('explicit OpenStreetMap Overpass search', () => {
     expect(surfaceWarning('asphalt')).toBe(false); expect(surfaceWarning('asphalt;unpaved')).toBe(true)
     expect(parseOverpassResponse({ elements: [...fixture.elements, fixture.elements[0]] })).toHaveLength(3)
     expect(parseOverpassResponse({ elements: [] })).toEqual([])
+    expect(parseOverpassResponse({ elements: [{ type: 'way', id: 8, center: { lat: 42.7, lon: 22.3 }, tags: { amenity: 'parking', name: 'Ufer-Parkplatz', opening_hours: '24/7' } }] })[0]).toMatchObject({ category: 'other', osmValue: 'parking', lat: 42.7, lon: 22.3, openingHours: '24/7' })
   })
   it('rejects timeout/partial results, malformed tags and invalid or missing geometry', () => {
     expect(() => parseOverpassResponse({ elements: [], remark: 'runtime error: timeout' })).toThrow(/unvollständig/)

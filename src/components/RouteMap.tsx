@@ -7,11 +7,8 @@ import { useOnlineStatus } from '../hooks/useOnlineStatus'
 import type { Accommodation, Routepoint, TrackPoint } from '../types/tour'
 import type { GuardianPosition } from '../lib/tourGuardian'
 import OfflineRouteSvg from './OfflineRouteSvg'
+import { tileSources } from '../lib/mapTiles'
 const noAccommodations: Accommodation[] = []
-const tileSources = {
-  de: { url: 'https://tile.openstreetmap.de/{z}/{x}/{y}.png', host: 'tile.openstreetmap.de', attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap-Mitwirkende</a>, Kacheln: <a href="https://www.openstreetmap.de/" target="_blank" rel="noopener noreferrer">openstreetmap.de</a>' },
-  local: { url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', host: 'tile.openstreetmap.org', attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap-Mitwirkende</a>, Kacheln: openstreetmap.org' },
-}
 
 export default function RouteMap({ points, trackSegments, gpsPosition, accommodations = noAccommodations }: { points: Routepoint[]; trackSegments?: TrackPoint[][]; gpsPosition?: GuardianPosition; accommodations?: Accommodation[] }) {
   const container = useRef<HTMLDivElement>(null)

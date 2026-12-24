@@ -53,6 +53,40 @@ TypeScript bleibt für die Kompatibilität mit typescript-eslint auf der
 
 ## Offline und Installation
 
+### Zielposition korrigieren
+
+**Position justieren** ist bei Zielen im Ziele-Pool, Etappen-Planer und in
+der Perlenkette erreichbar. Der blasse Punkt bleibt an der bisherigen Stelle;
+„Neu“ lässt sich ziehen oder durch einen Karten-Klick versetzen. Die Anzeige
+nennt die Luftlinien-Verschiebung. Erst **Position speichern** ändert das Ziel
+atomar und mit Undo; Abbrechen verwirft den Entwurf. Die Änderung gilt überall
+für dieselbe Ziel-ID, nicht für separat gespeicherte Unterkunftskoordinaten.
+Etappen-km und importiertes GPX werden nicht automatisch neu berechnet.
+
+**Smart GPS Paste** in diesem Dialog sowie in Ziel-/Unterkunftsformularen
+erkennt `42.700098, 22.327012`, Semikolon, Leerzeichen, Zeilenumbrüche sowie
+Google-Maps-URLs mit `query=`, `q=` oder `@lat,lon`. Dezimalpunkt verwenden.
+Kurzlinks werden nicht online aufgelöst. `@` bezeichnet oft nur den
+Kartenausschnitt, nicht die genaue POI-Position. **Aus Zwischenablage einfügen**
+liest nur nach Klick und Browserfreigabe; manuelles Einfügen bleibt möglich.
+
+**POIs im Umkreis suchen (2 km)** fragt erst nach Klick Overpass ab:
+Aussichtspunkte, Parkplätze, Cafés, Restaurants und Tankstellen. Treffer
+erscheinen als Marker und als tastaturbedienbare Liste. Auswahl und
+Koordinatenübernahme sind getrennt; Hinweise / Öffnungszeiten / Quelle lassen
+sich optional an die aktuelle Beschreibung anhängen. Flächenmittelpunkte sind
+keine bestätigten Einfahrten, Angaben und Zufahrten ungeprüft. Keine automatische
+Straßenanpassung. Übernommene Daten sind lokal und im normalen JSON-Backup.
+
+Die Leaflet-Karte lädt online deutsche OSM-Kacheln (IP / Kartenausschnitt).
+Die eingeklappte **Google-Maps-Vorschau** lädt erst per zusätzlichem Button
+ein externes Satelliten-iframe (Koordinaten / IP, inoffizielle Embed-URL ohne
+Funktionsgarantie). Neue Positionen werden nicht automatisch an Google gesendet;
+Aktualisieren ist ein weiterer bewusster Klick. Die Vorschau lässt sich schließen.
+Offline bleiben GPS-Eingabe und lokale Speicherung nutzbar; keine Offline-Kacheln.
+
+### App installieren
+
 1. `npm.cmd run build` und `npm.cmd run preview` ausführen.
 2. Die Vorschau einmal online vollständig öffnen. Auf den Hinweis
    **„Deine App ist jetzt offline verfügbar“** warten.

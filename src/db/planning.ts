@@ -1,5 +1,5 @@
 import type { Accommodation, ChecklistItem, PearlChainPlan, Routepoint, Stage, Trip } from '../types/tour'
-import { mapsCheckUrl } from '../lib/geo'
+import { mapsCheckUrl, type Coordinates } from '../lib/geo'
 import { optionalHttpUrl, parseIdeaValues, type RoutepointIdea } from '../lib/ideaImport'
 import { addCalendarDays, previewDays } from '../lib/stageCutter'
 import { timeMinutes } from '../lib/sunset'
@@ -165,6 +165,23 @@ export async function saveRoutepoint(point: Routepoint, isNew: boolean, database
       saved.links = existing.links
       await database.routepoints.put(saved)
     }
+    return saved
+  })
+}
+
+export async function saveRoutepointPosition(point: Routepoint, position: Coordinates, descriptionAppend = '', database = db) {
+  const googleMapsUrl = mapsCheckUrl(position)
+  if (typeof descriptionAppend !== 'string') throw new Error('POI-Hinweise müssen Text sein.')
+  return mutate(database, point.tripId, 'Zielposition justiert', [database.trips, database.routepoints], async () => {
+    await requireTrip(point.tripId, database)
+    const current = await database.routepoints.get(point.id)
+    if (!current || current.tripId !== point.tripId) throw new Error('Das Ziel wurde inzwischen gelöscht oder gehört nicht zu dieser Reise.')
+    if (current.lat !== point.lat || current.lon !== point.lon) throw new Error('Die Zielposition wurde zwischenzeitlich geändert. Bitte den Dialog neu öffnen.')
+    const saved: Routepoint = {
+      ...current, lat: position.lat, lon: position.lon, googleMapsUrl,
+      description: descriptionAppend.trim() ? [current.description, descriptionAppend.trim()].filter(Boolean).join('\n\n') : current.description,
+    }
+    await database.routepoints.put(saved)
     return saved
   })
 }

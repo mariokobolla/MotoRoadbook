@@ -2,7 +2,7 @@ import { haversineKm, validCoordinates, type Coordinates } from './geo'
 import { list, numberValue, object, textValue } from './validation'
 import type { RoutepointCategory } from '../types/tour'
 
-export type PoiSearchKind = 'pause' | 'fuel'
+export type PoiSearchKind = 'pause' | 'fuel' | 'snap'
 export interface OsmPoi extends Coordinates {
   id: number
   type: 'node' | 'way' | 'relation'
@@ -21,9 +21,9 @@ export function osmPoiUrl(poi: Pick<OsmPoi, 'id' | 'type'>) {
   return `https://www.openstreetmap.org/${poi.type}/${poi.id}`
 }
 export function buildOverpassQuery(center: Coordinates, radiusKm: number, kind: PoiSearchKind) {
-  if (!validCoordinates(center) || !Number.isFinite(radiusKm) || radiusKm < 1 || radiusKm > 10 || !['pause', 'fuel'].includes(kind)) throw new Error('POI-Suche: gültige Koordinaten, Suchtyp und Radius von 1–10 km erforderlich.')
+  if (!validCoordinates(center) || !Number.isFinite(radiusKm) || radiusKm < 1 || radiusKm > 10 || !['pause', 'fuel', 'snap'].includes(kind)) throw new Error('POI-Suche: gültige Koordinaten, Suchtyp und Radius von 1–10 km erforderlich.')
   const around = `(around:${Math.round(radiusKm * 1000)},${center.lat},${center.lon})`
-  const filters = kind === 'fuel' ? [`nwr${around}["amenity"="fuel"];`] : [`nwr${around}["amenity"~"^(cafe|restaurant|fast_food)$"];`, `nwr${around}["tourism"~"^(viewpoint|attraction)$"];`]
+  const filters = kind === 'fuel' ? [`nwr${around}["amenity"="fuel"];`] : kind === 'snap' ? [`nwr${around}["amenity"~"^(parking|cafe|restaurant|fuel)$"];`, `nwr${around}["tourism"="viewpoint"];`] : [`nwr${around}["amenity"~"^(cafe|restaurant|fast_food)$"];`, `nwr${around}["tourism"~"^(viewpoint|attraction)$"];`]
   return `[out:json][timeout:20];(${filters.join('')});out center tags;`
 }
 export function parseOverpassResponse(value: unknown): OsmPoi[] {
@@ -34,7 +34,7 @@ export function parseOverpassResponse(value: unknown): OsmPoi[] {
     const row = object(value, 'OSM-Objekt'), tags = object(row.tags ?? {}, 'OSM-Tags')
     if (Object.values(tags).some((value) => typeof value !== 'string')) throw new Error('OSM-Tags müssen Text enthalten.')
     const amenity = tags.amenity, tourism = tags.tourism
-    const category = amenity === 'fuel' ? 'fuel' : ['cafe', 'restaurant', 'fast_food'].includes(String(amenity)) ? 'food' : ['viewpoint', 'attraction'].includes(String(tourism)) ? 'sight' : undefined
+    const category = amenity === 'fuel' ? 'fuel' : amenity === 'parking' ? 'other' : ['cafe', 'restaurant', 'fast_food'].includes(String(amenity)) ? 'food' : ['viewpoint', 'attraction'].includes(String(tourism)) ? 'sight' : undefined
     if (!category) return []
     if (row.type !== 'node' && row.type !== 'way' && row.type !== 'relation') throw new Error('OSM-Objekt hat einen unbekannten Typ.')
     const id = numberValue(row.id, 'OSM-ID', 1), type = row.type

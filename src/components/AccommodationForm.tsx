@@ -3,6 +3,7 @@ import { Dialog } from './Dialog'
 import type { Accommodation } from '../types/tour'
 import { accommodationTypeLabels, bookingStatusLabels } from '../lib/format'
 import { deleteAccommodation, saveAccommodation } from '../db/transfers'
+import { SmartGpsInput } from './SmartGpsInput'
 
 export function AccommodationForm({ tripId, stageId, field, stay, onClose, onSaved }: {
   tripId: string; stageId: string; field: 'startAccommodationId' | 'endAccommodationId'; stay?: Accommodation; onClose: () => void; onSaved: (deleted?: boolean) => void
@@ -34,6 +35,7 @@ export function AccommodationForm({ tripId, stageId, field, stay, onClose, onSav
     <label className="story-field">Name<input required value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label>
     <label className="story-field">Unterkunftstyp<select value={form.type} onChange={(event) => setForm({ ...form, type: event.target.value as Accommodation['type'] })}>{Object.entries(accommodationTypeLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
     <label className="story-field">Adresse<textarea rows={2} value={form.address} onChange={(event) => setForm({ ...form, address: event.target.value })} /></label>
+    <SmartGpsInput disabled={busy} onCoordinates={({ lat, lon }) => setForm((current) => ({ ...current, lat: String(lat), lon: String(lon) }))} />
     <div className="story-input-grid"><label className="story-field">Breitengrad (lat, optional)<input type="number" step="any" min="-90" max="90" value={form.lat} onChange={(event) => setForm({ ...form, lat: event.target.value })} /></label><label className="story-field">Längengrad (lon, optional)<input type="number" step="any" min="-180" max="180" value={form.lon} onChange={(event) => setForm({ ...form, lon: event.target.value })} /></label></div>
     <label className="story-field">Booking.com / Buchungs-URL<input type="url" value={form.bookingUrl} onChange={(event) => setForm({ ...form, bookingUrl: event.target.value })} /></label>
     <div className="story-input-grid"><label className="story-field">Buchungsnummer<input value={form.bookingNumber} onChange={(event) => setForm({ ...form, bookingNumber: event.target.value })} /></label><label className="story-field">Buchungsstatus<select value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value as Accommodation['status'] })}>{Object.entries(bookingStatusLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label></div>

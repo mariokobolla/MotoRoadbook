@@ -25,6 +25,7 @@ import { WeatherLinks } from './WeatherLinks'
 import { useAutoSavedValue } from '../hooks/useAutoSavedValue'
 import { saveNotebookField } from '../db/notebook'
 import { AutoSaveStatus } from './AutoSaveStatus'
+import { PositionAdjustButton } from './PositionAdjustButton'
 
 const RouteMap = lazy(() => import('./RouteMap'))
 const KmlExchange = lazy(() => import('./KmlExchange'))
@@ -50,6 +51,7 @@ export function RoutepointCard({ point, compact = false }: { point: Routepoint; 
         {!compact && <SpeakButton text={point.description} label={`Warum bin ich hier? ${point.name}`} />}
         {!compact && <>
           <div className="coordinates">lat {point.lat.toFixed(4)}, lon {point.lon.toFixed(4)}</div>
+          <PositionAdjustButton point={point} />
           <div className="flex flex-wrap gap-x-4 gap-y-1">
             {validCoordinates(point) ? <ExternalLinkButton href={mapsCheckUrl(point)}>Maps-Check</ExternalLinkButton> : <span className="feedback">Ungültige Koordinaten – bitte bearbeiten.</span>}
             {point.wikipediaUrl && <ExternalLinkButton href={point.wikipediaUrl}>Wikipedia</ExternalLinkButton>}
