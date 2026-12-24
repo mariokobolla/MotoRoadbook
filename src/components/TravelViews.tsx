@@ -1,0 +1,263 @@
+import { useState, type FormEvent, type ReactNode } from 'react'
+import {
+  ArrowDownToLine, ArrowRight, BedDouble, CalendarDays, Check, ChevronRight,
+  Clock3, ExternalLink, Flag, Globe2, MapPin, Mountain, Route, Save, Search,
+  ShieldCheck, Ship, StickyNote, TriangleAlert,
+} from 'lucide-react'
+import { createBackup, db } from '../db/database'
+import { categoryLabels, drivingMinutes, formatDate, formatMinutes, stageLabels, stagePoints } from '../lib/format'
+import type { Accommodation, CountryInfo, Routepoint, RoutepointCategory, Stage, Trip } from '../types/tour'
+
+export function ExternalLinkButton({ href, children }: { href: string; children: ReactNode }) {
+  return <a className="external-link" href={href} target="_blank" rel="noopener noreferrer">{children}<ExternalLink size={14} aria-hidden="true" /></a>
+}
+
+export function RoutepointCard({ point, compact = false }: { point: Routepoint; compact?: boolean }) {
+  return (
+    <article className={`point-card ${compact ? 'compact' : ''}`}>
+      <div className={`point-icon category-${point.category}`}><MapPin size={20} aria-hidden="true" /></div>
+      <div className="min-w-0 flex-1">
+        <div className="point-meta">{categoryLabels[point.category]}<span>·</span>{point.stayMinutes} Min. Aufenthalt</div>
+        <h3>{point.name}</h3>
+        <p>{point.description}</p>
+        {!compact && <>
+          <div className="coordinates">{point.lat.toFixed(4)}° N, {point.lon.toFixed(4)}° E</div>
+          <div className="flex flex-wrap gap-x-4 gap-y-1">
+            {point.googleMapsUrl && <ExternalLinkButton href={point.googleMapsUrl}>Google Maps</ExternalLinkButton>}
+            {point.wikipediaUrl && <ExternalLinkButton href={point.wikipediaUrl}>Wikipedia</ExternalLinkButton>}
+            {point.links.map((link) => <ExternalLinkButton key={link.url} href={link.url}>{link.label}</ExternalLinkButton>)}
+          </div>
+        </>}
+      </div>
+    </article>
+  )
+}
+
+function TripNotes({ trip }: { trip: Trip }) {
+  const [notes, setNotes] = useState(trip.notes)
+  const [message, setMessage] = useState('')
+  const [saving, setSaving] = useState(false)
+  async function save(event: FormEvent) {
+    event.preventDefault()
+    setSaving(true)
+    setMessage('')
+    try {
+      const count = await db.trips.update(trip.id, { notes })
+      if (count !== 1) throw new Error('Die Reise wurde nicht gefunden.')
+      setMessage('Notizen auf diesem Gerät gespeichert.')
+    } catch (error) {
+      setMessage(`Speichern fehlgeschlagen: ${error instanceof Error ? error.message : String(error)}`)
+    } finally {
+      setSaving(false)
+    }
+  }
+  return (
+    <form className="panel notes-panel" onSubmit={save}>
+      <div className="section-title"><h2><StickyNote size={18} aria-hidden="true" />Dein Reisetagebuch beginnt hier</h2></div>
+      <label htmlFor="trip-notes" className="field-label">Allgemeine Reisenotizen</label>
+      <textarea id="trip-notes" value={notes} onChange={(event) => { setNotes(event.target.value); setMessage('') }} rows={7} />
+      <div className="notes-footer"><span>Nur auf deinem Gerät</span><button className="button secondary small" disabled={saving || notes === trip.notes}><Save size={15} aria-hidden="true" />{saving ? 'Speichert …' : 'Speichern'}</button></div>
+      <p className="feedback" role="status">{message}</p>
+    </form>
+  )
+}
+
+export function Overview({ trip, stages, points, countries, onPlan }: {
+  trip: Trip; stages: Stage[]; points: Routepoint[]; countries: CountryInfo[]; onPlan: (id?: string) => void
+}) {
+  const distance = stages.reduce((total, stage) => total + stage.estimatedDistanceKm, 0)
+  return (
+    <>
+      <section className="trip-hero">
+        <div className="hero-landscape" aria-hidden="true">
+          <svg viewBox="0 0 760 330" preserveAspectRatio="xMaxYMid slice">
+            <circle cx="595" cy="82" r="44" fill="#e7d0a1" opacity=".8" />
+            <path d="M80 330 320 92 430 206 540 58 760 298V330Z" fill="#6d8670" />
+            <path d="m320 92-46 97 48-23 27 23 10-56Z" fill="#acb69a" />
+            <path d="m540 58-48 103 47-22 35 17 10-45Z" fill="#c2c6a9" />
+            <path d="M70 330 304 235 420 268 598 177 760 232V330Z" fill="#3c5b49" />
+            <path d="M318 330c8-41 139-22 127-60s-3-41 53-59c-38 28-47 38-25 56s-61 44-74 63" fill="#d0bb92" opacity=".85" />
+            <path d="m650 280 11-27 11 27h-7v18h-8v-18zm40 22 15-37 15 37h-10v20h-10v-20z" fill="#233e32" />
+          </svg>
+        </div>
+        <div className="hero-content">
+          <span className="hero-tag"><span />Dein nächstes Abenteuer</span>
+          <h2>{trip.name}</h2>
+          <p>Zwischen Bergpässen und Meeresrauschen.</p>
+          <div className="hero-details"><span><CalendarDays size={16} aria-hidden="true" />{formatDate(trip.startDate)} – {formatDate(trip.endDate, { day: '2-digit', month: 'short', year: 'numeric' })}</span><span><MapPin size={16} aria-hidden="true" />{trip.region}</span></div>
+          <button className="button hero-button" onClick={() => onPlan()}>Reise entdecken<ArrowRight size={17} aria-hidden="true" /></button>
+        </div>
+        <span className="hero-caption">GUTE WEGE. GUTE GESCHICHTEN.</span>
+      </section>
+      <div className="stats-grid">
+        {[
+          { icon: Route, value: `${distance.toLocaleString('de-DE')} km`, label: 'geplante Strecke', detail: 'Die Kurven zählen, nicht die Kilometer.' },
+          { icon: CalendarDays, value: `${stages.length} Tage`, label: 'unterwegs', detail: 'Mit Zeit für die kleinen Umwege.' },
+          { icon: Flag, value: `${trip.countryCodes.length} Länder`, label: 'zu entdecken', detail: countries.map((country) => country.country).join(' · ') },
+          { icon: MapPin, value: `${points.length} Ziele`, label: 'auf deiner Liste', detail: 'Lieblingsorte statt Pflichtprogramm.' },
+        ].map(({ icon: Icon, value, label, detail }) => <article className="stat-card" key={label}>
+          <div className="stat-top"><Icon size={20} aria-hidden="true" /><span>{label}</span></div>
+          <strong>{value}</strong><p>{detail}</p>
+        </article>)}
+      </div>
+      <div className="overview-columns">
+        <section className="panel">
+          <div className="section-title"><div><span className="eyebrow">EIN TAG NACH DEM ANDEREN</span><h2>Dein Weg durch den Balkan</h2></div><button className="text-button" onClick={() => onPlan()}>Etappen<ArrowRight size={16} aria-hidden="true" /></button></div>
+          <div className="itinerary">
+            {stages.map((stage) => <button className="itinerary-row" key={stage.id} onClick={() => onPlan(stage.id)}>
+              <span className={`day-marker ${stage.type === 'rest' ? 'rest' : ''}`}>{stage.type === 'ferry' ? <Ship size={17} aria-label="Fähre" /> : stage.dayNumber.toString().padStart(2, '0')}</span>
+              <span className="itinerary-content"><span className="itinerary-date">{formatDate(stage.date, { weekday: 'short', day: '2-digit', month: 'short' })} · {stageLabels[stage.type]}</span><strong>{stage.title}</strong></span>
+              <span className="itinerary-distance">{stage.estimatedDistanceKm ? `${stage.estimatedDistanceKm} km` : 'Durchatmen'}</span><ChevronRight size={16} className="muted" aria-hidden="true" />
+            </button>)}
+          </div>
+          {stages.length === 0 && <p className="empty-state">Für diese Reise sind noch keine Etappen geplant.</p>}
+          <div className="panel-footnote"><Mountain size={16} aria-hidden="true" />Alle Distanzen sind Schätzwerte – unterwegs ist Platz für Neues.</div>
+        </section>
+        <div className="space-y-5">
+          <section className="advice-card"><span className="eyebrow">GUT ZU WISSEN</span><h2>Grenzen überqueren.<br />Nicht dein Datenlimit.</h2><p>In Bosnien-Herzegowina und Montenegro gilt kein reguläres EU-Roaming. Tarif prüfen und die Reise vorab offline öffnen.</p><span><ShieldCheck size={16} aria-hidden="true" />Dein Roadbook braucht kein Netz.</span></section>
+          <TripNotes trip={trip} key={trip.id} />
+        </div>
+      </div>
+      <section className="panel highlights-panel"><div className="section-title"><div><span className="eyebrow">DAFÜR FAHREN WIR LOS</span><h2>Kleine Stopps. Große Erinnerungen.</h2></div><MapPin size={20} className="muted" aria-hidden="true" /></div><div className="highlights-grid">{points.filter((point) => point.category === 'sight' || point.category === 'pass').slice(0, 3).map((point) => <RoutepointCard key={point.id} point={point} compact />)}</div></section>
+    </>
+  )
+}
+
+export function StagePlanner({ stages, points, accommodations, selectedId, onSelect }: {
+  stages: Stage[]; points: Routepoint[]; accommodations: Accommodation[]; selectedId: string; onSelect: (id: string) => void
+}) {
+  const stage = stages.find((item) => item.id === selectedId) ?? stages[0]
+  if (!stage) return <div className="panel empty-state">Noch keine Etappen für diese Reise vorhanden.</div>
+  const selectedPoints = stagePoints(stage, points)
+  const driving = drivingMinutes(stage)
+  const stayMinutes = selectedPoints.reduce((total, point) => total + point.stayMinutes, 0)
+  return (
+    <div className="planner-layout">
+      <section className="panel stage-selector" aria-label="Tagesetappe auswählen">
+        <div className="section-title"><h2>Deine {stages.length} Etappen</h2></div>
+        {stages.map((item) => <button key={item.id} className={`stage-choice ${item.id === stage.id ? 'selected' : ''}`} onClick={() => onSelect(item.id)} aria-pressed={item.id === stage.id}>
+          <span className="stage-choice-day">TAG {item.dayNumber.toString().padStart(2, '0')}<span>{formatDate(item.date)}</span></span>
+          <strong>{item.title}</strong><span>{stageLabels[item.type]} · {item.estimatedDistanceKm} km</span>
+        </button>)}
+      </section>
+      <section className="panel stage-detail" aria-label="Etappendetails">
+        <div className="section-title"><span className="badge">{stageLabels[stage.type]}</span><span className="muted text-sm">{formatDate(stage.date, { weekday: 'long', day: 'numeric', month: 'long' })}</span></div>
+        <h2 className="detail-title">{stage.title}</h2>
+        <div className="stage-metrics">
+          <span><Route size={18} aria-hidden="true" /><strong>{stage.estimatedDistanceKm} km</strong>geschätzte Distanz</span>
+          <span><Clock3 size={18} aria-hidden="true" /><strong>{driving === undefined ? 'Offen' : formatMinutes(driving)}</strong>reine Fahrzeit (ca.)</span>
+          <span><Flag size={18} aria-hidden="true" /><strong>{formatMinutes(stayMinutes)}</strong>geplante Stopps</span>
+        </div>
+        <div className="departure-line">Abfahrt: <strong>{stage.departureTime ?? 'Nicht geplant'}</strong><span>Ø {stage.averageSpeedKmh} km/h angenommen</span></div>
+        <p className="muted text-sm">Fahrzeit aus Distanz und Durchschnitt; ohne Grenzen, Stau oder Fährüberfahrt.</p>
+        <div className="stays-grid">
+          {([
+            ['Start-Unterkunft', stage.startAccommodationId],
+            ['Ziel-Unterkunft', stage.endAccommodationId],
+          ] as const).map(([label, id]) => {
+            const stay = accommodations.find((item) => item.id === id)
+            return <div className="stay-card" key={label}><span className="eyebrow"><BedDouble size={16} aria-hidden="true" />{label}</span><h3>{stay?.name ?? 'Noch offen'}</h3>{stay && <><p>{stay.address}</p><span className="badge neutral">{({ idea: 'Idee · nicht gebucht', booked: 'Gebucht', paid: 'Bezahlt' })[stay.status]}</span>{stay.bookingNumber && <p>Buchungsnr.: {stay.bookingNumber}</p>}{stay.bookingUrl && <ExternalLinkButton href={stay.bookingUrl}>Buchung öffnen</ExternalLinkButton>}</>}</div>
+          })}
+        </div>
+        {stage.ferry && <div className="ferry-card"><h3><Ship size={19} aria-hidden="true" />{stage.ferry.route}</h3><p>{stage.ferry.operator}</p><dl><div><dt>Check-in</dt><dd>{stage.ferry.checkInTime ?? 'Offen'}</dd></div><div><dt>Abfahrt</dt><dd>{stage.ferry.departureTime ?? 'Offen'}</dd></div><div><dt>Ticket-Nr.</dt><dd>{stage.ferry.ticketNumber ?? 'Noch kein Ticket'}</dd></div></dl><p>{stage.ferry.notes}</p></div>}
+        <h3 className="subheading">Unterwegs entdecken <span>{selectedPoints.length}</span></h3>
+        <div className="stage-points">{selectedPoints.map((point) => <RoutepointCard point={point} key={point.id} />)}</div>
+        {!selectedPoints.length && <p className="empty-state">{stage.type === 'rest' ? 'Heute ist Platz für Nichtstun. Keine Stopps geplant.' : 'Noch keine Ziele zugeordnet.'}</p>}
+        <div className="stage-note"><StickyNote size={18} aria-hidden="true" /><p>{stage.notes || 'Noch keine Etappennotizen.'}</p></div>
+        {stage.kurvigerUrl && <ExternalLinkButton href={stage.kurvigerUrl}>Route in Kurviger öffnen</ExternalLinkButton>}
+      </section>
+    </div>
+  )
+}
+
+export function RoutepointPool({ points, stages }: { points: Routepoint[]; stages: Stage[] }) {
+  const [query, setQuery] = useState('')
+  const [category, setCategory] = useState<RoutepointCategory | 'all'>('all')
+  const filtered = points.filter((point) =>
+    (category === 'all' || point.category === category) &&
+    `${point.name} ${point.description}`.toLocaleLowerCase('de-DE').includes(query.toLocaleLowerCase('de-DE')),
+  )
+  return (
+    <>
+      <div className="filter-bar">
+        <label className="search-field"><Search size={19} aria-hidden="true" /><span className="sr-only">Ziele durchsuchen</span><input type="search" placeholder="Welchen Ort suchst du?" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
+        <label className="category-select"><span className="sr-only">Kategorie filtern</span><select value={category} onChange={(event) => setCategory(event.target.value as RoutepointCategory | 'all')}><option value="all">Alle Kategorien</option>{Object.entries(categoryLabels).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
+        <span className="muted text-sm" role="status">{filtered.length} von {points.length} Zielen</span>
+      </div>
+      <div className="pool-grid">{filtered.map((point) => {
+        const assigned = stages.filter((stage) => stage.routepointIds.includes(point.id))
+        return <div className="panel pool-card" key={point.id}><RoutepointCard point={point} /><div className="pool-assignment"><Route size={14} aria-hidden="true" />{assigned.length ? assigned.map((stage) => `Tag ${stage.dayNumber}`).join(' · ') : 'Noch frei · Idee für unterwegs'}</div></div>
+      })}</div>
+      {!filtered.length && <div className="panel empty-state">Keine passenden Ziele gefunden. Versuche einen anderen Suchbegriff oder Filter.</div>}
+      <p className="page-hint"><Globe2 size={15} aria-hidden="true" />Beschreibungen und Koordinaten sind offline dabei. Externe Links benötigen Internet.</p>
+    </>
+  )
+}
+
+export function CountryInfos({ countries }: { countries: CountryInfo[] }) {
+  return (
+    <div className="space-y-5">
+      <div className="notice"><TriangleAlert size={20} aria-hidden="true" /><p>Planungshilfe, keine verbindliche Reiseberatung. Die Beispieldaten sind ungeprüft. Einreise, Versicherung und Tarife vor der Abfahrt bei offiziellen Stellen prüfen.</p></div>
+      {countries.map((country) => <section className="panel country-panel" key={country.id}>
+        <div className="section-title"><h2><span className="country-code">{country.countryCode}</span>{country.country}</h2><ExternalLinkButton href={country.foreignOfficeUrl}>Auswärtiges Amt</ExternalLinkButton></div>
+        <div className="country-grid">{[
+          ['Maut & Vignette', country.tollsAndVignette],
+          ['Roaming & Mobilfunk', country.roamingAndMobile],
+          ['Einreise & Dokumente', country.entryAndDocuments],
+          ['Versicherung & ADAC', country.insuranceAndAdac],
+        ].map(([label, text]) => <div key={label}><h3>{label}</h3><p>{text}</p></div>)}</div>
+        <div className="emergency-numbers"><strong>Notruf</strong>{country.emergencyNumbers.map((emergency) => <a key={`${emergency.label}-${emergency.number}`} href={`tel:${emergency.number}`}>{emergency.label}<strong>{emergency.number}</strong></a>)}</div>
+        <p className="country-note">{country.notes}</p>
+      </section>)}
+      {!countries.length && <div className="panel empty-state">Für diese Reise sind noch keine Länderinfos hinterlegt.</div>}
+    </div>
+  )
+}
+
+export function BackupView() {
+  const [message, setMessage] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [storageMessage, setStorageMessage] = useState('')
+  async function download() {
+    setBusy(true)
+    setMessage('')
+    let url: string | undefined
+    try {
+      const backup = await createBackup()
+      url = URL.createObjectURL(new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' }))
+      const anchor = document.createElement('a')
+      anchor.href = url
+      anchor.download = `motoroadbook-backup-${new Date().toISOString().slice(0, 10)}.json`
+      document.body.append(anchor)
+      anchor.click()
+      anchor.remove()
+      setMessage('Backup erstellt und Download gestartet. Bitte die Datei sicher aufbewahren.')
+    } catch (error) {
+      setMessage(`Export fehlgeschlagen: ${error instanceof Error ? error.message : String(error)}`)
+    } finally {
+      if (url) {
+        const downloadUrl = url
+        setTimeout(() => URL.revokeObjectURL(downloadUrl), 30_000)
+      }
+      setBusy(false)
+    }
+  }
+  async function persist() {
+    try {
+      if (!navigator.storage?.persist) {
+        setStorageMessage('Dieser Browser unterstützt keine Anfrage für dauerhaften Speicher. Bitte regelmäßig ein Backup exportieren.')
+        return
+      }
+      const granted = await navigator.storage.persist()
+      setStorageMessage(granted ? 'Dauerhafter Speicher wurde vom Browser gewährt. Backups bleiben trotzdem wichtig.' : 'Der Browser hat die Anfrage nicht gewährt. Deine Daten bleiben lokal; regelmäßige Backups werden empfohlen.')
+    } catch (error) {
+      setStorageMessage(`Speicheranfrage fehlgeschlagen: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+  return (
+    <div className="backup-layout">
+      <section className="panel backup-card"><span className="large-icon"><ArrowDownToLine size={30} aria-hidden="true" /></span><span className="eyebrow">DEINE DATEN GEHÖREN DIR</span><h2>Ein Backup für alle Wege.</h2><p>Exportiere alle Reisen, Etappen, Ziele, Unterkünfte und Länderinfos als vollständige JSON-Datei. Direkt von deinem Gerät, ohne Cloud und ohne Konto.</p><button className="button primary" onClick={download} disabled={busy}><ArrowDownToLine size={18} aria-hidden="true" />{busy ? 'Exportiert …' : 'JSON-Backup herunterladen'}</button><p className="feedback" role="status">{message}</p><div className="backup-includes">{['Alle Reisen & Notizen', 'Etappen & Fährinformationen', 'Ziele & Unterkünfte', 'Länder- & Reiseinfos'].map((text) => <span key={text}><Check size={16} aria-hidden="true" />{text}</span>)}</div></section>
+      <section className="panel backup-info"><ShieldCheck size={27} aria-hidden="true" /><h2>Lokal. Privat. Offline.</h2><p>Deine Planung liegt in der IndexedDB dieses Browsers. Nach dem ersten vollständigen Laden und dem Offline-Bereit-Hinweis lässt sich die App ohne Netz öffnen.</p><p>Browserdaten löschen, privater Modus oder ein Gerätewechsel können lokale Daten entfernen. Ein Export ist deshalb dein wichtigstes Sicherheitsnetz.</p><button className="button secondary" onClick={persist}>Dauerhaften Speicher anfragen</button><p className="feedback" role="status">{storageMessage}</p><div className="notice"><StickyNote size={18} aria-hidden="true" /><p>Dieser erste Ausbauschritt bietet JSON-Export. Backup-Import, GPX und Bearbeitungsformulare für Etappen und Ziele folgen separat.</p></div><h3>Auf dem Smartphone installieren</h3><p>Android/Chrome: Browsermenü → „App installieren“. iPhone/Safari: Teilen → „Zum Home-Bildschirm“. Installation über HTTPS, lokal am Laptop auch über localhost.</p></section>
+    </div>
+  )
+}
