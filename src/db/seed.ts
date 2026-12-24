@@ -1,4 +1,5 @@
 import type { Accommodation, CountryInfo, Routepoint, Stage, Trip } from '../types/tour'
+import { referenceCountries } from './countries'
 
 const tripId = 'balkan-test-tour'
 
@@ -8,46 +9,13 @@ export const seedTrip: Trip = {
   region: 'Balkan',
   startDate: '2026-09-21',
   endDate: '2026-09-27',
-  countryCodes: ['HR', 'BA', 'ME'],
+  countryCodes: ['HR', 'BIH', 'MNE'],
   notes: 'Eine Woche zwischen Adria und Bergpässen. Kleine Straßen, Zeit für Kaffee und genug Luft für spontane Abstecher.\n\nBeispielplanung: Unterkünfte und Buchungsdaten sind fiktiv. Vor der Abfahrt Wetter, Straßen, Fährzeiten und Einreisebedingungen prüfen. Reise- und Tarifhinweise sind keine verifizierte Reiseberatung.',
 }
 
-export const seedCountries: CountryInfo[] = [
-  {
-    id: 'country-hr', tripId, countryCode: 'HR', country: 'Kroatien',
-    tollsAndVignette: 'Streckenmaut auf Autobahnen einplanen. Aktuelle Motorrad-Kategorie und Gebühren beim Betreiber prüfen.',
-    roamingAndMobile: 'EU-Roaming: Fair-Use-Regeln und den eigenen Tarif prüfen. Vorsicht bei Netzen benachbarter Nicht-EU-Länder.',
-    entryAndDocuments: 'Gültiges Reisedokument, Führerschein und Zulassungsbescheinigung mitnehmen. Aktuelle Regeln beim Auswärtigen Amt prüfen.',
-    insuranceAndAdac: 'Geltungsbereich von Haftpflicht, Kasko, Auslandskrankenversicherung und Schutzbrief vorab bestätigen lassen.',
-    emergencyNumbers: [{ label: 'Europäischer Notruf', number: '112' }],
-    foreignOfficeUrl: 'https://www.auswaertiges-amt.de/de/reiseundsicherheit/kroatiensicherheit-210072',
-    notes: 'Ungeprüfte Planungsnotizen nach der beigefügten Reisevorlage. Keine verbindlichen Gebühren- oder Tarifangaben.',
-  },
-  {
-    id: 'country-ba', tripId, countryCode: 'BA', country: 'Bosnien-Herzegowina',
-    tollsAndVignette: 'Maut auf Autobahnabschnitten möglich. Zahlungsmittel und aktuelle Gebühren vorab prüfen.',
-    roamingAndMobile: 'Nicht Teil des EU-Roamings. Datenroaming vor der Grenze ausschalten oder passendes Paket aktivieren.',
-    entryAndDocuments: 'Aktuelle Einreisebedingungen und benötigte Fahrzeugpapiere prüfen. Bei fremdem Fahrzeug an eine Vollmacht denken.',
-    insuranceAndAdac: 'Versicherungsdeckung und benötigten Nachweis direkt beim Versicherer erfragen. Schutzbrief auf Länderdeckung prüfen.',
-    emergencyNumbers: [
-      { label: 'Polizei', number: '122' },
-      { label: 'Feuerwehr', number: '123' },
-      { label: 'Rettungsdienst', number: '124' },
-    ],
-    foreignOfficeUrl: 'https://www.auswaertiges-amt.de/de/reiseundsicherheit/bosnienundherzegowinasicherheit-207694',
-    notes: 'Ungeprüfte Planungsnotizen. Auf markierten Wegen bleiben; aktuelle Sicherheitshinweise vor der Reise offline sichern.',
-  },
-  {
-    id: 'country-me', tripId, countryCode: 'ME', country: 'Montenegro',
-    tollsAndVignette: 'Gebühren für einzelne Autobahnabschnitte und Tunnel möglich. Route und aktuelle Preise prüfen.',
-    roamingAndMobile: 'Kein reguläres EU-Roaming. Regionale eSIM oder lokale SIM prüfen; enthaltenes Roaming ist anbieterabhängig.',
-    entryAndDocuments: 'Reisedokumente, Fahrzeugpapiere und aktuelle Einreisebedingungen vor Abfahrt prüfen.',
-    insuranceAndAdac: 'Deckung für Montenegro, Pannenhilfe und Rücktransport schriftlich bestätigen lassen.',
-    emergencyNumbers: [{ label: 'Allgemeiner Notruf', number: '112' }],
-    foreignOfficeUrl: 'https://www.auswaertiges-amt.de/de/reiseundsicherheit/montenegrosicherheit-216330',
-    notes: 'Ungeprüfte Planungsnotizen. Im Durmitor Wetterumschwünge und eingeschränkte Mobilfunkabdeckung einplanen.',
-  },
-]
+export const seedCountries: CountryInfo[] = referenceCountries
+  .filter((country) => seedTrip.countryCodes.includes(country.countryCode))
+  .map((country) => ({ ...country, id: `country-${country.countryCode.toLowerCase()}`, tripId }))
 
 export const seedAccommodations: Accommodation[] = [
   { id: 'stay-dubrovnik', tripId, name: 'Gästehaus Dubrovnik', type: 'apartment', address: 'Dubrovnik, Kroatien (Beispiel)', lat: 42.6507, lon: 18.0944, status: 'idea', notes: 'Fiktive Unterkunft. Sicheren Motorradstellplatz suchen.' },
@@ -124,7 +92,7 @@ export const seedStages: Stage[] = [
     id: 'stage-1', tripId, dayNumber: 1, date: '2026-09-21',
     title: 'Von der Adria nach Mostar', type: 'tour',
     startAccommodationId: 'stay-dubrovnik', endAccommodationId: 'stay-mostar',
-    departureTime: '09:00', averageSpeedKmh: 45, estimatedDistanceKm: 145,
+    departureTime: '09:00', sunsetTime: '18:45', averageSpeedKmh: 45, estimatedDistanceKm: 145,
     routepointIds: ['point-blagaj', 'point-stari-most'],
     notes: 'Grenzübertritt mit Zeitpuffer planen. Am Nachmittag zu Fuß in die Altstadt.',
   },
@@ -132,35 +100,35 @@ export const seedStages: Stage[] = [
     id: 'stage-2', tripId, dayNumber: 2, date: '2026-09-22',
     title: 'Entlang der Neretva', type: 'tour',
     startAccommodationId: 'stay-mostar', endAccommodationId: 'stay-sarajevo',
-    departureTime: '09:30', averageSpeedKmh: 45, estimatedDistanceKm: 130,
+    departureTime: '09:30', sunsetTime: '18:45', averageSpeedKmh: 45, estimatedDistanceKm: 130,
     routepointIds: ['point-sarajevo'], notes: 'Landstraßen bevorzugen und Zeit für Pausen am Fluss einplanen.',
   },
   {
     id: 'stage-3', tripId, dayNumber: 3, date: '2026-09-23',
     title: 'Durch die Piva-Schlucht', type: 'tour',
     startAccommodationId: 'stay-sarajevo', endAccommodationId: 'stay-zabljak',
-    departureTime: '08:30', averageSpeedKmh: 40, estimatedDistanceKm: 185,
+    departureTime: '08:30', sunsetTime: '18:43', averageSpeedKmh: 40, estimatedDistanceKm: 185,
     routepointIds: ['point-piva'], notes: 'Längere Bergetappe mit Grenzübertritt. Früh losfahren; Distanzen sind grobe Planwerte.',
   },
   {
     id: 'stage-4', tripId, dayNumber: 4, date: '2026-09-24',
     title: 'Eine Runde Durmitor', type: 'roundtrip',
     startAccommodationId: 'stay-zabljak', endAccommodationId: 'stay-zabljak',
-    departureTime: '09:00', averageSpeedKmh: 30, estimatedDistanceKm: 85,
+    departureTime: '09:00', sunsetTime: '18:43', averageSpeedKmh: 30, estimatedDistanceKm: 85,
     routepointIds: ['point-fuel', 'point-sedlo'], notes: 'Ohne Gepäck auf die Panoramarunde. Wetter und Befahrbarkeit des Passes prüfen.',
   },
   {
     id: 'stage-5', tripId, dayNumber: 5, date: '2026-09-25',
     title: 'Die Berge im Rückspiegel', type: 'tour',
     startAccommodationId: 'stay-zabljak', endAccommodationId: 'stay-kotor',
-    departureTime: '09:00', averageSpeedKmh: 40, estimatedDistanceKm: 165,
+    departureTime: '09:00', sunsetTime: '18:43', averageSpeedKmh: 40, estimatedDistanceKm: 165,
     routepointIds: ['point-kotor'], notes: 'Kurvenreich hinunter zur Küste. Entspannt an der Bucht ankommen.',
   },
   {
     id: 'stage-6', tripId, dayNumber: 6, date: '2026-09-26',
     title: 'Mit der Fähre über die Bucht', type: 'ferry',
     startAccommodationId: 'stay-kotor', endAccommodationId: 'stay-herceg',
-    departureTime: '10:00', averageSpeedKmh: 35, estimatedDistanceKm: 55,
+    departureTime: '10:00', sunsetTime: '18:43', averageSpeedKmh: 35, estimatedDistanceKm: 55,
     routepointIds: ['point-ferry'],
     ferry: {
       operator: 'Betreiber noch prüfen', route: 'Lepetane → Kamenari',

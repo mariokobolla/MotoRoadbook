@@ -1,0 +1,111 @@
+import { afterEach, describe, expect, it } from 'vitest'
+import { MotoRoadbookDatabase } from './database'
+import { adoptPearlChain, deleteRoutepoint, deleteStage, importIdeas, savePearlChain, saveRoutepoint, saveStage } from './planning'
+import { seedRoutepoints, seedStages, seedTrip } from './seed'
+import { addCalendarDays, previewDays } from '../lib/stageCutter'
+import type { PearlChainPlan } from '../types/tour'
+
+const databases: MotoRoadbookDatabase[] = []
+async function openDatabase() {
+  const database = new MotoRoadbookDatabase(`planning-${crypto.randomUUID()}`)
+  databases.push(database)
+  await database.open()
+  return database
+}
+afterEach(async () => { await Promise.all(databases.splice(0).map((database) => database.delete())) })
+const plan: PearlChainPlan = {
+  pointIds: seedRoutepoints.slice(0, 3).map((point) => point.id), cutAfterPointIds: [seedRoutepoints[1]!.id],
+  options: { mode: 'distance', maxKm: 10000, maxDrivingMinutes: 240, averageSpeedKmh: 1000, departureTime: '08:00', sunsetTime: '23:00', sunsetBufferMinutes: 30 },
+}
+
+describe('atomic planning operations', () => {
+  it('imports only valid batches into an existing trip with generated IDs and Maps links', async () => {
+    const database = await openDatabase()
+    const idea = { name: 'Eigene Idee', category: 'sight' as const, lat: 43, lon: 18, stayMinutes: 20, description: 'Aussicht' }
+    const count = await database.routepoints.count()
+    await expect(importIdeas(seedTrip.id, [idea, { ...idea, lat: 200 }], database)).rejects.toThrow(/Zeile 2/)
+    expect(await database.routepoints.count()).toBe(count)
+    await expect(importIdeas('missing', [idea], database)).rejects.toThrow(/Reise/)
+    const added = await importIdeas(seedTrip.id, [idea], database)
+    expect(added[0]).toMatchObject({ tripId: seedTrip.id, googleMapsUrl: 'https://www.google.com/maps/search/?api=1&query=43,18' })
+    expect(await database.routepoints.get(added[0]!.id)).toEqual(added[0])
+  })
+  it('cleans point references, selected story IDs and stored chain endpoints without erasing written stories', async () => {
+    const database = await openDatabase()
+    const stage = seedStages[0]!
+    const id = stage.routepointIds[0]!
+    const otherIds = seedRoutepoints.filter((point) => point.id !== id).slice(0, 2).map((point) => point.id)
+    await database.stages.update(stage.id, { polarstepsDraft: { selectedPointIds: [id], anecdotes: '', tone: 'photobook_short', generatedText: 'Historische Erinnerung' } })
+    await savePearlChain(seedTrip.id, { ...plan, pointIds: [id, ...otherIds], startPointId: id, endPointId: otherIds[1]!, cutAfterPointIds: [id, otherIds[0]!] }, database)
+    await deleteRoutepoint(seedTrip.id, id, database)
+    expect(await database.routepoints.get(id)).toBeUndefined()
+    const saved = await database.stages.get(stage.id)
+    expect(saved?.routepointIds).not.toContain(id)
+    expect(saved?.polarstepsDraft).toMatchObject({ selectedPointIds: [], generatedText: 'Historische Erinnerung' })
+    expect((await database.trips.get(seedTrip.id))?.pearlChain).toMatchObject({ pointIds: otherIds, cutAfterPointIds: [otherIds[0]] })
+    expect((await database.trips.get(seedTrip.id))?.pearlChain?.startPointId).toBeUndefined()
+  })
+  it('refuses unconfirmed or stale replacement, then creates linked placeholders without deleting old bookings', async () => {
+    const database = await openDatabase()
+    const previous = await database.stages.toArray()
+    const stays = await database.accommodations.toArray()
+    await expect(adoptPearlChain(seedTrip.id, plan, previous, false, database)).rejects.toThrow(/bestätigt/)
+    expect(await database.accommodations.count()).toBe(stays.length)
+    await database.stages.update(previous[0]!.id, { notes: 'Zwischenzeitlich bearbeitet' })
+    await expect(adoptPearlChain(seedTrip.id, plan, previous, true, database)).rejects.toThrow(/zwischenzeitlich/)
+    expect(await database.stages.count()).toBe(7)
+    const fresh = await database.stages.toArray()
+    const created = await adoptPearlChain(seedTrip.id, plan, fresh, true, database)
+    expect(created).toHaveLength(2)
+    expect(created[0]?.endAccommodationId).toBe(created[1]?.startAccommodationId)
+    expect(created[1]?.date).toBe(addCalendarDays(seedTrip.startDate, 1))
+    expect(created.flatMap((stage) => stage.routepointIds)).toEqual(plan.pointIds)
+    expect(created.map((stage) => stage.estimatedDistanceKm)).toEqual(previewDays(seedRoutepoints.slice(0, 3), plan.cutAfterPointIds, plan.options).map((day) => day.distanceKm))
+    expect(await database.accommodations.count()).toBe(stays.length + 3)
+    expect(await database.accommodations.bulkGet(stays.map((stay) => stay.id))).toEqual(stays)
+    expect((await database.accommodations.get(created[0]!.endAccommodationId!))?.status).toBe('idea')
+    expect(await database.trips.get(seedTrip.id)).toMatchObject({ pearlChain: plan, endDate: seedTrip.endDate })
+    database.close()
+    await database.open()
+    expect(await database.stages.count()).toBe(2)
+  })
+  it('rejects foreign/missing points and empty adoption without changing existing stages', async () => {
+    const database = await openDatabase()
+    const previous = await database.stages.toArray()
+    await expect(adoptPearlChain(seedTrip.id, { ...plan, pointIds: [], cutAfterPointIds: [] }, previous, true, database)).rejects.toThrow(/Mindestens/)
+    const foreign = { ...seedRoutepoints[0]!, id: 'foreign-point', tripId: 'foreign-trip' }
+    await database.routepoints.add(foreign)
+    await expect(adoptPearlChain(seedTrip.id, { ...plan, pointIds: [foreign.id], cutAfterPointIds: [] }, previous, true, database)).rejects.toThrow(/gehört nicht/)
+    await expect(savePearlChain(seedTrip.id, { ...plan, pointIds: ['missing'], cutAfterPointIds: [] }, database)).rejects.toThrow(/gelöscht/)
+    expect(await database.stages.toArray()).toEqual(previous)
+  })
+  it('edits points without losing custom links and rejects foreign ownership or deleted edits', async () => {
+    const database = await openDatabase()
+    const original = seedRoutepoints[0]!
+    const latestLinks = [{ label: 'Eigener Link', url: 'https://example.com/' }]
+    await database.routepoints.update(original.id, { links: latestLinks })
+    await saveRoutepoint({ ...original, name: 'Bearbeitet' }, false, database)
+    expect(await database.routepoints.get(original.id)).toMatchObject({ name: 'Bearbeitet', links: latestLinks })
+    await database.trips.add({ ...seedTrip, id: 'foreign-trip' })
+    await expect(saveRoutepoint({ ...original, tripId: 'foreign-trip' }, false, database)).rejects.toThrow(/gehört nicht/)
+    await deleteRoutepoint(seedTrip.id, original.id, database)
+    await expect(saveRoutepoint(original, false, database)).rejects.toThrow(/gelöscht/)
+  })
+  it('edits stages preserving the latest story, enforces unique day numbers, extends dates and deletes only the stage', async () => {
+    const database = await openDatabase()
+    const original = seedStages[0]!
+    await database.stages.update(original.id, { polarstepsDraft: { selectedPointIds: original.routepointIds, anecdotes: '', tone: 'adventure', generatedText: 'Neuester Entwurf aus anderem Tab' } })
+    await saveStage({ ...original, title: 'Neuer Titel', routepointIds: [] }, false, database)
+    expect(await database.stages.get(original.id)).toMatchObject({ title: 'Neuer Titel', polarstepsDraft: { selectedPointIds: [], generatedText: 'Neuester Entwurf aus anderem Tab' } })
+    const next = { ...original, id: 'new-stage', dayNumber: 8, date: addCalendarDays(seedTrip.endDate, 1) }
+    await expect(saveStage({ ...next, dayNumber: 1 }, true, database)).rejects.toThrow(/bereits vergeben/)
+    await expect(saveStage({ ...next, startAccommodationId: 'missing' }, true, database)).rejects.toThrow(/Unterkunft/)
+    await saveStage(next, true, database)
+    expect((await database.trips.get(seedTrip.id))?.endDate).toBe(next.date)
+    const stays = await database.accommodations.count(), pointCount = await database.routepoints.count()
+    await deleteStage(seedTrip.id, next.id, database)
+    expect(await database.accommodations.count()).toBe(stays)
+    expect(await database.routepoints.count()).toBe(pointCount)
+    expect((await database.trips.get(seedTrip.id))?.endDate).toBe(next.date)
+  })
+})

@@ -1,12 +1,22 @@
-import { useState, type FormEvent, type ReactNode } from 'react'
+import { lazy, Suspense, useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import {
   ArrowDownToLine, ArrowRight, BedDouble, CalendarDays, Check, ChevronRight,
   Clock3, ExternalLink, Flag, Globe2, MapPin, Mountain, Route, Save, Search,
-  ShieldCheck, Ship, StickyNote, TriangleAlert,
+  Pencil, Plus, ShieldCheck, Ship, Sparkles, StickyNote, Sunset, Trash2, TriangleAlert,
 } from 'lucide-react'
 import { createBackup, db } from '../db/database'
+import { canonicalCountryCode } from '../db/countries'
 import { categoryLabels, drivingMinutes, formatDate, formatMinutes, stageLabels, stagePoints } from '../lib/format'
+import { checkSunset, formatArrivalTime } from '../lib/sunset'
 import type { Accommodation, CountryInfo, Routepoint, RoutepointCategory, Stage, Trip } from '../types/tour'
+import { mapsCheckUrl, validCoordinates } from '../lib/geo'
+import { deleteRoutepoint, deleteStage } from '../db/planning'
+import { ConfirmDialog } from './Dialog'
+import { IdeaImporter } from './IdeaImporter'
+import { RoutepointForm } from './RoutepointForm'
+import { StageForm } from './StageForm'
+
+const RouteMap = lazy(() => import('./RouteMap'))
 
 export function ExternalLinkButton({ href, children }: { href: string; children: ReactNode }) {
   return <a className="external-link" href={href} target="_blank" rel="noopener noreferrer">{children}<ExternalLink size={14} aria-hidden="true" /></a>
@@ -21,9 +31,9 @@ export function RoutepointCard({ point, compact = false }: { point: Routepoint; 
         <h3>{point.name}</h3>
         <p>{point.description}</p>
         {!compact && <>
-          <div className="coordinates">{point.lat.toFixed(4)}° N, {point.lon.toFixed(4)}° E</div>
+          <div className="coordinates">lat {point.lat.toFixed(4)}, lon {point.lon.toFixed(4)}</div>
           <div className="flex flex-wrap gap-x-4 gap-y-1">
-            {point.googleMapsUrl && <ExternalLinkButton href={point.googleMapsUrl}>Google Maps</ExternalLinkButton>}
+            {validCoordinates(point) ? <ExternalLinkButton href={mapsCheckUrl(point)}>Maps-Check</ExternalLinkButton> : <span className="feedback">Ungültige Koordinaten – bitte bearbeiten.</span>}
             {point.wikipediaUrl && <ExternalLinkButton href={point.wikipediaUrl}>Wikipedia</ExternalLinkButton>}
             {point.links.map((link) => <ExternalLinkButton key={link.url} href={link.url}>{link.label}</ExternalLinkButton>)}
           </div>
@@ -123,14 +133,31 @@ export function Overview({ trip, stages, points, countries, onPlan }: {
   )
 }
 
-export function StagePlanner({ stages, points, accommodations, selectedId, onSelect }: {
-  stages: Stage[]; points: Routepoint[]; accommodations: Accommodation[]; selectedId: string; onSelect: (id: string) => void
-}) {
+type StagePlannerProps = {
+  trip: Trip; stages: Stage[]; points: Routepoint[]; accommodations: Accommodation[]; selectedId: string; onSelect: (id: string) => void; onStory: (id: string) => void
+}
+
+export function StagePlanner(props: StagePlannerProps) {
+  const [editing, setEditing] = useState<Stage | 'new' | null>(null)
+  const [deleting, setDeleting] = useState<Stage | null>(null)
+  const [message, setMessage] = useState('')
+  const stage = props.stages.find((item) => item.id === props.selectedId) ?? props.stages[0]
+  return <>
+    <div className="manager-toolbar"><button className="button primary" onClick={() => setEditing('new')}><Plus size={17} aria-hidden="true" />Etappe anlegen</button><button className="button secondary" disabled={!stage} onClick={() => { if (stage) setEditing(stage) }}><Pencil size={16} aria-hidden="true" />Etappe bearbeiten</button><button className="button secondary" disabled={!stage} onClick={() => { if (stage) setDeleting(stage) }}><Trash2 size={16} aria-hidden="true" />Etappe löschen</button></div>
+    <p className="feedback" role="status">{message}</p>
+    <StagePlannerContent {...props} />
+    {editing && <StageForm trip={props.trip} stages={props.stages} {...(editing === 'new' ? {} : { stage: editing })} points={props.points} accommodations={props.accommodations} onClose={() => setEditing(null)} onSaved={(id) => { setEditing(null); props.onSelect(id); setMessage('Etappe auf diesem Gerät gespeichert.') }} />}
+    {deleting && <ConfirmDialog title="Etappe löschen?" onClose={() => setDeleting(null)} onConfirm={async () => { await deleteStage(props.trip.id, deleting.id); setDeleting(null); setMessage('Etappe gelöscht. Unterkünfte und Ziele wurden behalten.') }}><p>„{deleting.title}“ und ihr Polarsteps-Entwurf werden endgültig gelöscht. Ziele, Unterkünfte und Buchungen bleiben erhalten. Andere Tage werden nicht neu nummeriert.</p></ConfirmDialog>}
+  </>
+}
+
+function StagePlannerContent({ stages, points, accommodations, selectedId, onSelect, onStory }: StagePlannerProps) {
   const stage = stages.find((item) => item.id === selectedId) ?? stages[0]
+  const selectedPoints = useMemo(() => stage ? stagePoints(stage, points) : [], [stage, points])
   if (!stage) return <div className="panel empty-state">Noch keine Etappen für diese Reise vorhanden.</div>
-  const selectedPoints = stagePoints(stage, points)
   const driving = drivingMinutes(stage)
   const stayMinutes = selectedPoints.reduce((total, point) => total + point.stayMinutes, 0)
+  const sunset = checkSunset(stage, points)
   return (
     <div className="planner-layout">
       <section className="panel stage-selector" aria-label="Tagesetappe auswählen">
@@ -150,6 +177,17 @@ export function StagePlanner({ stages, points, accommodations, selectedId, onSel
         </div>
         <div className="departure-line">Abfahrt: <strong>{stage.departureTime ?? 'Nicht geplant'}</strong><span>Ø {stage.averageSpeedKmh} km/h angenommen</span></div>
         <p className="muted text-sm">Fahrzeit aus Distanz und Durchschnitt; ohne Grenzen, Stau oder Fährüberfahrt.</p>
+        <div className={`sunset-check ${sunset.status === 'warning' ? 'sunset-warning' : ''}`} role={sunset.status === 'warning' ? 'alert' : 'status'}>
+          <Sunset size={21} aria-hidden="true" /><div><h3>Sonnenuntergangs-Check</h3>
+            {sunset.status === 'unavailable' ? <p>Nicht berechenbar: {sunset.reason}</p> : <>
+              <p>Geschätzte Ankunft: <strong>{formatArrivalTime(sunset.arrivalMinutes)}</strong> · Sonnenuntergang: <strong>{stage.sunsetTime}</strong></p>
+              <p>{sunset.status === 'warning' ? sunset.bufferMinutes > 0 ? `Achtung: nur ${sunset.bufferMinutes} Minuten bis Sonnenuntergang – weniger als 30 Minuten Puffer!` : 'Achtung: Ankunft bei oder nach Sonnenuntergang!' : `${sunset.bufferMinutes} Minuten Puffer bis Sonnenuntergang.`}</p>
+            </>}
+            <small>Abfahrt + Fahrzeit + alle Verweildauern. Ohne Grenzen, Verkehr, Fährwarte-/Überfahrtszeit oder Zeitzonenwechsel. Sonnenzeiten sind ungeprüfte Ortszeit-Richtwerte für Ende September, keine astronomische Berechnung.</small>
+          </div>
+        </div>
+        <button className="button secondary stage-story-button" onClick={() => onStory(stage.id)}><Sparkles size={17} aria-hidden="true" />Polarsteps-Story für diese Etappe</button>
+        <Suspense fallback={<p className="page-hint" role="status">Karte wird geöffnet …</p>}><RouteMap points={selectedPoints} /></Suspense>
         <div className="stays-grid">
           {([
             ['Start-Unterkunft', stage.startAccommodationId],
@@ -170,15 +208,21 @@ export function StagePlanner({ stages, points, accommodations, selectedId, onSel
   )
 }
 
-export function RoutepointPool({ points, stages }: { points: Routepoint[]; stages: Stage[] }) {
+export function RoutepointPool({ tripId, points, stages }: { tripId: string; points: Routepoint[]; stages: Stage[] }) {
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState<RoutepointCategory | 'all'>('all')
+  const [editing, setEditing] = useState<Routepoint | 'new' | null>(null)
+  const [deleting, setDeleting] = useState<Routepoint | null>(null)
+  const [importing, setImporting] = useState(false)
+  const [message, setMessage] = useState('')
   const filtered = points.filter((point) =>
     (category === 'all' || point.category === category) &&
     `${point.name} ${point.description}`.toLocaleLowerCase('de-DE').includes(query.toLocaleLowerCase('de-DE')),
   )
   return (
     <>
+      <div className="manager-toolbar"><button className="button primary" onClick={() => setImporting(true)}><Sparkles size={17} aria-hidden="true" />KI-Ideen importieren</button><button className="button secondary" onClick={() => setEditing('new')}><Plus size={17} aria-hidden="true" />Ziel anlegen</button></div>
+      <p className="feedback" role="status">{message}</p>
       <div className="filter-bar">
         <label className="search-field"><Search size={19} aria-hidden="true" /><span className="sr-only">Ziele durchsuchen</span><input type="search" placeholder="Welchen Ort suchst du?" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
         <label className="category-select"><span className="sr-only">Kategorie filtern</span><select value={category} onChange={(event) => setCategory(event.target.value as RoutepointCategory | 'all')}><option value="all">Alle Kategorien</option>{Object.entries(categoryLabels).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
@@ -186,32 +230,45 @@ export function RoutepointPool({ points, stages }: { points: Routepoint[]; stage
       </div>
       <div className="pool-grid">{filtered.map((point) => {
         const assigned = stages.filter((stage) => stage.routepointIds.includes(point.id))
-        return <div className="panel pool-card" key={point.id}><RoutepointCard point={point} /><div className="pool-assignment"><Route size={14} aria-hidden="true" />{assigned.length ? assigned.map((stage) => `Tag ${stage.dayNumber}`).join(' · ') : 'Noch frei · Idee für unterwegs'}</div></div>
+        return <div className="panel pool-card" key={point.id}><RoutepointCard point={point} /><div className="pool-assignment"><Route size={14} aria-hidden="true" />{assigned.length ? assigned.map((stage) => `Tag ${stage.dayNumber}`).join(' · ') : 'Noch frei · Idee für unterwegs'}</div><div className="point-actions"><button className="button secondary small" onClick={() => setEditing(point)} aria-label={`${point.name} bearbeiten`}><Pencil size={15} aria-hidden="true" />Bearbeiten</button><button className="button secondary small" onClick={() => setDeleting(point)} aria-label={`${point.name} löschen`}><Trash2 size={15} aria-hidden="true" />Löschen</button></div></div>
       })}</div>
       {!filtered.length && <div className="panel empty-state">Keine passenden Ziele gefunden. Versuche einen anderen Suchbegriff oder Filter.</div>}
       <p className="page-hint"><Globe2 size={15} aria-hidden="true" />Beschreibungen und Koordinaten sind offline dabei. Externe Links benötigen Internet.</p>
+      {importing && <IdeaImporter tripId={tripId} onClose={() => setImporting(false)} onImported={(added) => { setImporting(false); setQuery(''); setCategory('all'); setMessage(`${added.length} Ziele auf diesem Gerät importiert. Perlenkette öffnen, um sie einzuplanen.`) }} />}
+      {editing && <RoutepointForm tripId={tripId} {...(editing === 'new' ? {} : { point: editing })} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); setMessage('Ziel auf diesem Gerät gespeichert.') }} />}
+      {deleting && <ConfirmDialog title="Ziel löschen?" onClose={() => setDeleting(null)} onConfirm={async () => { await deleteRoutepoint(tripId, deleting.id); setDeleting(null); setMessage('Ziel und seine Zuordnungen gelöscht. Bereits geschriebene Story-Texte bleiben erhalten. Etappen-Distanzen bitte prüfen.') }}><p>„{deleting.name}“ endgültig aus Ziele-Pool, Etappen-Zuordnungen und Perlenkette entfernen? Story-Auswahlen werden bereinigt, fertige Texte bleiben erhalten. Etappen-Distanzen und Unterkünfte werden nicht automatisch angepasst.</p></ConfirmDialog>}
     </>
   )
 }
 
-export function CountryInfos({ countries }: { countries: CountryInfo[] }) {
+export function CountryInfos({ countries, references }: { countries: CountryInfo[]; references: CountryInfo[] }) {
+  const extraCountries = references.filter((reference) => !countries.some((country) => canonicalCountryCode(country.countryCode) === reference.countryCode))
   return (
     <div className="space-y-5">
-      <div className="notice"><TriangleAlert size={20} aria-hidden="true" /><p>Planungshilfe, keine verbindliche Reiseberatung. Die Beispieldaten sind ungeprüft. Einreise, Versicherung und Tarife vor der Abfahrt bei offiziellen Stellen prüfen.</p></div>
-      {countries.map((country) => <section className="panel country-panel" key={country.id}>
+      <div className="notice"><TriangleAlert size={20} aria-hidden="true" /><p>Planungshilfe aus der Reisevorlage (September 2026, Tarifstand Mai 2026), keine verbindliche Reiseberatung. Insbesondere 12 €/MB, Mautpreise und Versicherungsnachweise sind ungeprüfte Angaben. Vor der Abfahrt bei offiziellen Stellen bestätigen.</p></div>
+      {countries.map((country) => <CountryInfoCard country={country} key={country.id} />)}
+      {!countries.length && <div className="panel empty-state">Für diese Reise sind noch keine Länderinfos hinterlegt.</div>}
+      {extraCountries.length > 0 && <details className="country-references"><summary>Länder-Referenz · Balkan, Transit & Baltikum ({extraCountries.length})</summary><div className="space-y-5">{extraCountries.map((country) => <CountryInfoCard key={country.id} country={country} />)}</div></details>}
+    </div>
+  )
+}
+
+function CountryInfoCard({ country }: { country: CountryInfo }) {
+  return <section className="panel country-panel">
         <div className="section-title"><h2><span className="country-code">{country.countryCode}</span>{country.country}</h2><ExternalLinkButton href={country.foreignOfficeUrl}>Auswärtiges Amt</ExternalLinkButton></div>
+        <div className={`notice ${country.roamingZone === 'WZ3_EXPENSIVE' ? 'roaming-warning' : ''}`}><TriangleAlert size={18} aria-hidden="true" /><div><strong>{country.roamingZone === 'WZ3_EXPENSIVE' ? 'Drillisch Weltzone 3 · teures Roaming' : country.roamingZone === 'WZ1_EU' ? 'Drillisch Weltzone 1 · EU-Roaming' : 'Roamingzone noch ungeklärt'}</strong><p>{country.roamingWarning}</p></div></div>
         <div className="country-grid">{[
-          ['Maut & Vignette', country.tollsAndVignette],
+          ['Motorrad-Maut & Vignette', country.tollMotorcycle],
+          ...(country.tollsAndVignette !== country.tollMotorcycle ? [['Bisherige / eigene Mautnotiz', country.tollsAndVignette]] : []),
+          ['Kostenschätzung (Vorlage)', country.tollCostEstimate],
           ['Roaming & Mobilfunk', country.roamingAndMobile],
           ['Einreise & Dokumente', country.entryAndDocuments],
           ['Versicherung & ADAC', country.insuranceAndAdac],
+          [country.greenCardRequired === true ? 'Grüne Karte einplanen (Vorlage)' : country.greenCardRequired === false ? 'Versicherungsnachweis / Sonderregel' : 'Nachweispflicht noch ungeklärt', country.greenCardNote],
         ].map(([label, text]) => <div key={label}><h3>{label}</h3><p>{text}</p></div>)}</div>
         <div className="emergency-numbers"><strong>Notruf</strong>{country.emergencyNumbers.map((emergency) => <a key={`${emergency.label}-${emergency.number}`} href={`tel:${emergency.number}`}>{emergency.label}<strong>{emergency.number}</strong></a>)}</div>
         <p className="country-note">{country.notes}</p>
-      </section>)}
-      {!countries.length && <div className="panel empty-state">Für diese Reise sind noch keine Länderinfos hinterlegt.</div>}
-    </div>
-  )
+      </section>
 }
 
 export function BackupView() {
@@ -257,7 +314,7 @@ export function BackupView() {
   return (
     <div className="backup-layout">
       <section className="panel backup-card"><span className="large-icon"><ArrowDownToLine size={30} aria-hidden="true" /></span><span className="eyebrow">DEINE DATEN GEHÖREN DIR</span><h2>Ein Backup für alle Wege.</h2><p>Exportiere alle Reisen, Etappen, Ziele, Unterkünfte und Länderinfos als vollständige JSON-Datei. Direkt von deinem Gerät, ohne Cloud und ohne Konto.</p><button className="button primary" onClick={download} disabled={busy}><ArrowDownToLine size={18} aria-hidden="true" />{busy ? 'Exportiert …' : 'JSON-Backup herunterladen'}</button><p className="feedback" role="status">{message}</p><div className="backup-includes">{['Alle Reisen & Notizen', 'Etappen & Fährinformationen', 'Ziele & Unterkünfte', 'Länder- & Reiseinfos'].map((text) => <span key={text}><Check size={16} aria-hidden="true" />{text}</span>)}</div></section>
-      <section className="panel backup-info"><ShieldCheck size={27} aria-hidden="true" /><h2>Lokal. Privat. Offline.</h2><p>Deine Planung liegt in der IndexedDB dieses Browsers. Nach dem ersten vollständigen Laden und dem Offline-Bereit-Hinweis lässt sich die App ohne Netz öffnen.</p><p>Browserdaten löschen, privater Modus oder ein Gerätewechsel können lokale Daten entfernen. Ein Export ist deshalb dein wichtigstes Sicherheitsnetz.</p><button className="button secondary" onClick={persist}>Dauerhaften Speicher anfragen</button><p className="feedback" role="status">{storageMessage}</p><div className="notice"><StickyNote size={18} aria-hidden="true" /><p>Dieser erste Ausbauschritt bietet JSON-Export. Backup-Import, GPX und Bearbeitungsformulare für Etappen und Ziele folgen separat.</p></div><h3>Auf dem Smartphone installieren</h3><p>Android/Chrome: Browsermenü → „App installieren“. iPhone/Safari: Teilen → „Zum Home-Bildschirm“. Installation über HTTPS, lokal am Laptop auch über localhost.</p></section>
+      <section className="panel backup-info"><ShieldCheck size={27} aria-hidden="true" /><h2>Lokal. Privat. Offline.</h2><p>Deine Planung liegt in der IndexedDB dieses Browsers. Nach dem ersten vollständigen Laden und dem Offline-Bereit-Hinweis lässt sich die App ohne Netz öffnen. Perlenketten und Story-Entwürfe sind im Export enthalten; lokale API-Keys nicht.</p><p>Browserdaten löschen, privater Modus oder ein Gerätewechsel können lokale Daten entfernen. Ein Export ist deshalb dein wichtigstes Sicherheitsnetz.</p><button className="button secondary" onClick={persist}>Dauerhaften Speicher anfragen</button><p className="feedback" role="status">{storageMessage}</p><div className="notice"><StickyNote size={18} aria-hidden="true" /><p>JSON-Export ist verfügbar. Backup-Import und GPX fehlen noch. Kartenkacheln und externe Webseiten werden nicht mitgesichert.</p></div><h3>Auf dem Smartphone installieren</h3><p>Android/Chrome: Browsermenü → „App installieren“. iPhone/Safari: Teilen → „Zum Home-Bildschirm“. Installation über HTTPS, lokal am Laptop auch über localhost.</p></section>
     </div>
   )
 }

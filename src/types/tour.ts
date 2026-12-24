@@ -12,6 +12,25 @@ export interface Trip {
   endDate: LocalDate
   notes: string
   countryCodes: string[]
+  pearlChain?: PearlChainPlan
+}
+
+export interface StageCuttingOptions {
+  mode: 'distance' | 'drivingTime'
+  maxKm: number
+  maxDrivingMinutes: number
+  averageSpeedKmh: number
+  departureTime: LocalTime
+  sunsetTime: LocalTime
+  sunsetBufferMinutes: number
+}
+
+export interface PearlChainPlan {
+  pointIds: Id[]
+  startPointId?: Id
+  endPointId?: Id
+  cutAfterPointIds: Id[]
+  options: StageCuttingOptions
 }
 
 export interface CountryInfo {
@@ -19,6 +38,13 @@ export interface CountryInfo {
   tripId: Id
   countryCode: string
   country: string
+  /** Undefined for unknown countries migrated from an older database. */
+  roamingZone?: 'WZ1_EU' | 'WZ3_EXPENSIVE'
+  roamingWarning: string
+  greenCardRequired?: boolean
+  greenCardNote: string
+  tollMotorcycle: string
+  tollCostEstimate: string
   tollsAndVignette: string
   roamingAndMobile: string
   entryAndDocuments: string
@@ -29,6 +55,17 @@ export interface CountryInfo {
 }
 
 export type StageType = 'tour' | 'ferry' | 'rest' | 'roundtrip'
+
+export interface PolarstepsDraft {
+  selectedPointIds: Id[]
+  anecdotes: string
+  tone: 'magazine_humor' | 'photobook_short' | 'adventure'
+  motorcycle?: string
+  companions?: string
+  generatedTitle?: string
+  generatedText?: string
+  updatedAt?: string
+}
 
 export interface FerryInfo {
   operator: string
@@ -49,6 +86,7 @@ export interface Stage {
   startAccommodationId?: Id
   endAccommodationId?: Id
   departureTime?: LocalTime
+  sunsetTime?: LocalTime
   averageSpeedKmh: number
   estimatedDistanceKm: number
   kurvigerUrl?: string
@@ -56,6 +94,7 @@ export interface Stage {
   /** Ordered references; a point can be used by multiple stages. */
   routepointIds: Id[]
   notes: string
+  polarstepsDraft?: PolarstepsDraft
 }
 
 export type AccommodationType = 'hotel' | 'apartment' | 'camping' | 'other'

@@ -1,0 +1,49 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { generateGeminiIdeas, generateGeminiStory } from './gemini'
+
+afterEach(() => vi.unstubAllGlobals())
+
+describe('optional Gemini generation', () => {
+  it('sends only an explicit request and validates the structured title/text response', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify({ title: 'Kurven und Kaffee', text: 'Ein kurzer Testartikel.' }) }] } }],
+    })))
+    vi.stubGlobal('fetch', fetchMock)
+    expect(await generateGeminiStory('Nur dieser Prompt', 'test-placeholder')).toEqual({ title: 'Kurven und Kaffee', text: 'Ein kurzer Testartikel.' })
+    expect(fetchMock).toHaveBeenCalledOnce()
+    const [url, options] = fetchMock.mock.calls[0]!
+    expect(url).not.toContain('test-placeholder')
+    expect(options.headers['x-goog-api-key']).toBe('test-placeholder')
+    expect(JSON.parse(options.body).contents[0].parts[0].text).toBe('Nur dieser Prompt')
+    expect(options.cache).toBe('no-store')
+  })
+
+  it('reports API errors and rejects incomplete or malformed output', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('', { status: 429 })))
+    await expect(generateGeminiStory('Test', 'test-placeholder')).rejects.toThrow('Kontingent')
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      candidates: [{ finishReason: 'MAX_TOKENS', content: { parts: [{ text: '{"title":"Kurz"}' }] } }],
+    }))))
+    await expect(generateGeminiStory('Test', 'test-placeholder')).rejects.toThrow('keinen vollständigen Text')
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      candidates: [{ finishReason: 'STOP', content: { parts: [{ text: '{"title":"Ohne Text"}' }] } }],
+    }))))
+    await expect(generateGeminiStory('Test', 'test-placeholder')).rejects.toThrow('keinen gültigen Titel und Text')
+  })
+
+  it('structures only supplied ideas and rejects invalid model coordinates before offering an import', async () => {
+    const idea = { name: 'Mostar', category: 'sight', lat: 43.3, lon: 17.8, stayMinutes: 30, description: 'Alte Brücke' }
+    const response = (lat: number) => new Response(JSON.stringify({
+      candidates: [{ finishReason: 'STOP', content: { parts: [{ thought: true, text: 'Kein Ergebnistext' }, { text: JSON.stringify([{ ...idea, lat }]) }] } }],
+    }))
+    const fetchMock = vi.fn().mockResolvedValueOnce(response(43.3)).mockResolvedValueOnce(response(999))
+    vi.stubGlobal('fetch', fetchMock)
+    expect(await generateGeminiIdeas('Mostar besuchen.', 'test-placeholder')).toEqual([idea])
+    const body = JSON.parse(fetchMock.mock.calls[0]![1].body)
+    expect(body.contents[0].parts[0].text).toContain('Meine gesammelten Ideen:\nMostar besuchen.')
+    expect(body.generationConfig.responseSchema.type).toBe('ARRAY')
+    await expect(generateGeminiIdeas('Mostar besuchen.', 'test-placeholder')).rejects.toThrow(/GPS/)
+    await expect(generateGeminiIdeas('', 'test-placeholder')).rejects.toThrow(/Freitext/)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+})
