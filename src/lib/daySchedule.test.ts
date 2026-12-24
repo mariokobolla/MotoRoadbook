@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import type { Accommodation, Routepoint, Stage } from '../types/tour'
 import { buildDaySchedule, defaultDayRules, parseDayRules } from './daySchedule'
 import { trackDistanceKm } from './geo'
+import { averageSpeedFromDuration } from './drivingTime'
+import { checkSunset } from './sunset'
 
 const stage: Stage = { id: 'day', tripId: 'trip', dayNumber: 1, date: '2027-05-01', title: 'Taktung', type: 'tour', startAccommodationId: 'start', endAccommodationId: 'end', departureTime: '08:00', averageSpeedKmh: 60, estimatedDistanceKm: 600, routepointIds: [], notes: '' }
 const stays: Accommodation[] = [
@@ -10,6 +12,18 @@ const stays: Accommodation[] = [
 ]
 const stop: Routepoint = { id: 'pause', tripId: 'trip', name: 'Vorhandene Pause', category: 'food', lat: 0, lon: 2, stayMinutes: 30, description: '', links: [] }
 describe('10 / 12 / 14 / 18 daily schedule', () => {
+  it('uses the exact calibrated driving duration for anchors, the 18:00 deadline and sunset, adding stays separately', () => {
+    const calibrated = { ...stage, departureTime: '12:40', sunsetTime: '18:30', estimatedDistanceKm: 100.2, averageSpeedKmh: averageSpeedFromDuration(100.2, '05:20') }
+    const schedule = buildDaySchedule(calibrated, [], stays)
+    if (schedule.status !== 'available') throw new Error(schedule.reason)
+    expect(schedule.arrivalMinutes).toBe(18 * 60)
+    expect(schedule.lateMinutes).toBe(0)
+    expect(schedule.anchors[2]?.position?.lon).toBeCloseTo(2.5)
+    expect(checkSunset(calibrated, [])).toMatchObject({ status: 'safe', bufferMinutes: 30 })
+    const withStop = { ...calibrated, routepointIds: [stop.id] }
+    expect(buildDaySchedule(withStop, [stop], stays)).toMatchObject({ arrivalMinutes: 18 * 60 + 30, lateMinutes: 30 })
+    expect(checkSunset(withStop, [stop])).toMatchObject({ status: 'warning', bufferMinutes: 0 })
+  })
   it('places pause windows along the chain and does not invent extra breaks or a late arrival at exactly 18:00', () => {
     const schedule = buildDaySchedule(stage, [], stays)
     expect(schedule.status).toBe('available')

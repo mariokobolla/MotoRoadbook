@@ -4,7 +4,7 @@ import 'leaflet/dist/leaflet.css'
 import type { Routepoint } from '../types/tour'
 import { haversineKm, mapsCheckUrl, validCoordinates, type Coordinates } from '../lib/geo'
 import { formatKm } from '../lib/format'
-import { describeOsmPoi, fetchOverpassPois, osmPoiUrl, type OsmPoi } from '../lib/overpass'
+import { buildPoiMapsSearchUrl, describeOsmPoi, fetchOverpassPois, osmPoiUrl, type OsmPoi } from '../lib/overpass'
 import { tileSources } from '../lib/mapTiles'
 import { saveRoutepointPosition } from '../db/planning'
 import { useOnlineStatus } from '../hooks/useOnlineStatus'
@@ -91,6 +91,7 @@ export default function LocationAdjustModal({ point, onClose, onSaved }: { point
   const [busy, setBusy] = useState(false), [error, setError] = useState('')
   const [gpsValid, setGpsValid] = useState(true)
   const [searching, setSearching] = useState(false), [searchError, setSearchError] = useState('')
+  const [searchCenter, setSearchCenter] = useState<Coordinates | null>(null)
   const [result, setResult] = useState<(Awaited<ReturnType<typeof fetchOverpassPois>> & { center: Coordinates }) | null>(null)
   const [selectedPoi, setSelectedPoi] = useState<OsmPoi | null>(null), [appliedPoi, setAppliedPoi] = useState<OsmPoi | null>(null)
   const [includeDetails, setIncludeDetails] = useState(false), [preview, setPreview] = useState<Coordinates | null>(null)
@@ -110,6 +111,7 @@ export default function LocationAdjustModal({ point, onClose, onSaved }: { point
     if (!online || !valid) { setSearchError('Für die POI-Suche werden Internet und gültige Koordinaten benötigt.'); return }
     const controller = new AbortController(); request.current = controller
     const center = { ...position }
+    setSearchCenter(center)
     setSearching(true)
     try {
       const loaded = await fetchOverpassPois(center, 2, 'snap', controller.signal)
@@ -135,10 +137,10 @@ export default function LocationAdjustModal({ point, onClose, onSaved }: { point
         <SmartGpsInput disabled={busy} onCoordinates={changePosition} onValidityChange={setGpsValid} />
         {valid && <a className="external-link" target="_blank" rel="noopener noreferrer" href={mapsCheckUrl(position)}>Neue Position in Google Maps prüfen</a>}
         <section aria-label="POI-Snap"><h3>Umkreis-POI-Snap</h3>
-          <p>Nur der Suchklick überträgt die aktuelle neue Position, 2 km Radius, POI-Arten und IP-Adresse an overpass-api.de. Kein Key, kein automatischer Abruf oder Wiederholungsversuch.</p>
+          <p>Nur der Suchklick überträgt die aktuelle neue Position, 2 km Radius, POI-Arten und IP-Adresse zuerst an overpass.private.coffee, bei Zeitlimit / HTTP 5xx einmal an overpass-api.de (je maximal 15 Sekunden). Kein Key oder Hintergrundabruf. Maximal 25 Node-/Way-Treffer, nicht garantiert die nächsten.</p>
           <button type="button" className="button secondary" disabled={!online || !valid || searching} onClick={() => { void search() }}>{searching ? 'POIs werden gesucht …' : 'POIs im Umkreis suchen (2 km)'}</button>
-          {searchError && <p className="notice error" role="alert">{searchError}</p>}
-          {result && <><p role="status">{result.pois.length} Treffer · Suchzentrum {result.center.lat}, {result.center.lon} · Abruf {new Date(result.fetchedAt).toLocaleString('de-DE')}. Bei Positionsänderung bitte bewusst neu suchen.</p>
+          {searchError && <p className="notice error" role="alert">{searchError} {validCoordinates(searchCenter ?? position) && <a className="external-link" target="_blank" rel="noopener noreferrer" href={buildPoiMapsSearchUrl(searchCenter ?? position, 'snap')}>Stattdessen in Google Maps suchen</a>}</p>}
+          {result && <><p role="status">{result.pois.length} Treffer · {new URL(result.endpoint).hostname} · Suchzentrum {result.center.lat}, {result.center.lon} · Abruf {new Date(result.fetchedAt).toLocaleString('de-DE')}. Bei Positionsänderung bitte bewusst neu suchen.</p>
             {!result.pois.length && <p>Keine passenden OSM-Einträge gefunden. Das beweist nicht, dass es vor Ort keine POIs gibt.</p>}
             <ul className="adjust-poi-list">{result.pois.map((poi) => <li key={`${poi.type}-${poi.id}`}><button type="button" className="button secondary small" onClick={() => setSelectedPoi(poi)} aria-pressed={selectedPoi?.type === poi.type && selectedPoi.id === poi.id}>{poi.name} · {poi.osmValue}</button></li>)}</ul>
           </>}

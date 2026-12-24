@@ -3,6 +3,7 @@ import type { ParsedGpx } from '../lib/routeExport'
 import { parseAccommodation, parseImportedTrack } from '../lib/tourValidation'
 import { db } from './database'
 import { mutate } from './undo'
+import { averageSpeedFromDuration } from '../lib/drivingTime'
 
 export async function saveAccommodation(stay: Accommodation, stageId: string, field: 'startAccommodationId' | 'endAccommodationId', isNew: boolean, database = db) {
   const checked = parseAccommodation(stay)
@@ -33,17 +34,20 @@ export async function deleteAccommodation(tripId: string, stayId: string, confir
     await database.accommodations.delete(stayId)
   }, { log: true })
 }
-export async function setStageGpx(tripId: string, stageId: string, parsed: ParsedGpx | null, database = db) {
+export async function setStageGpx(tripId: string, stageId: string, parsed: ParsedGpx | null, database = db, drivingDuration = '') {
   const track = parsed ? parseImportedTrack({
     name: parsed.name, source: parsed.source, segments: parsed.segments, distanceKm: parsed.distanceKm, importedAt: new Date().toISOString(),
   }) : undefined
+  if (!track && drivingDuration.trim()) throw new Error('Eine Fahrzeit kann nur zusammen mit einer GPX-Spur übernommen werden.')
+  const speed = track && drivingDuration.trim() ? averageSpeedFromDuration(track.distanceKm, drivingDuration) : undefined
   await mutate(database, tripId, track ? 'GPX-Spur übernommen' : 'GPX-Spur entfernt', [database.trips, database.stages], async () => {
     const trip = await database.trips.get(tripId)
     const stage = await database.stages.get(stageId)
     if (!trip || !stage || stage.tripId !== tripId) throw new Error('Reise oder Etappe nicht mehr vorhanden.')
     if (track) {
       if (stage.type === 'rest' && track.distanceKm > 0) throw new Error('Ein Ruhetag kann keine Fahrstrecke übernehmen. Zuerst den Etappentyp ändern.')
-      if (track.distanceKm > 0 && stage.averageSpeedKmh <= 0) throw new Error('Zuerst eine positive Durchschnittsgeschwindigkeit für die Fahrzeit eintragen.')
+      if (speed !== undefined) stage.averageSpeedKmh = speed
+      if (track.distanceKm > 0 && stage.averageSpeedKmh <= 0) throw new Error('Zuerst eine positive Durchschnittsgeschwindigkeit oder Kurviger-Fahrzeit eintragen.')
       stage.importedTrack = track
       stage.estimatedDistanceKm = track.distanceKm
     } else delete stage.importedTrack

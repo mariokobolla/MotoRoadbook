@@ -36,7 +36,7 @@ export function RoadbookPrint({ trip, stages, points, accommodations, countries,
       {orderedStages.map((stage) => {
         const selected = stagePoints(stage, points), arrival = calculateArrival(stage, points), sunset = checkSunset(stage, points)
         return <section className="roadbook-page roadbook-stage" key={stage.id}>
-          <div className="roadbook-stage-heading"><p>TAG {stage.dayNumber} · {formatDate(stage.date, { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' })} · {printTypes[stage.type]}</p><h2>{stage.title}</h2><p>{km(stage.estimatedDistanceKm)} km · Ø {stage.averageSpeedKmh} km/h · {stage.importedTrack ? 'importierte GPX-Geometrie' : 'Distanzschätzung'}</p></div>
+          <div className="roadbook-stage-heading"><p>TAG {stage.dayNumber} · {formatDate(stage.date, { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' })} · {printTypes[stage.type]}</p><h2>{stage.title}</h2><p>{km(stage.estimatedDistanceKm)} km · Ø {km(stage.averageSpeedKmh)} km/h · {stage.importedTrack ? 'importierte GPX-Geometrie' : 'Distanzschätzung'}</p></div>
           <div className="roadbook-stays">{([['Start-Unterkunft', stage.startAccommodationId], ['Ziel-Unterkunft', stage.endAccommodationId]] as const).map(([label, id]) => {
             const stay = accommodations.find((row) => row.id === id)
             return <article key={label}><h3>{label}</h3>{stay ? <><strong>{stay.name}</strong><p>{accommodationTypeLabels[stay.type]} · {bookingStatusLabels[stay.status]}</p><p>{stay.address || 'Adresse noch offen'}</p><p>GPS: {gps(stay)}</p><p><strong>Buchungsnummer: {stay.bookingNumber || 'Noch offen'}</strong></p>{stay.notes && <p className="roadbook-preserve">{stay.notes}</p>}</> : <p>Noch nicht zugeordnet.</p>}</article>

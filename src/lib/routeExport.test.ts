@@ -60,6 +60,23 @@ describe('Kurviger and Garmin bridges', () => {
 })
 
 describe('GPX import', () => {
+  it('detects elapsed timestamps on the selected geometry, normalizes offsets and excludes segment gaps', () => {
+    const parsed = parseGpxRouteOrTrack(gpx('<rte><rtept lat="0" lon="0"><time>bad ignored route timestamp</time></rtept></rte><trk><trkseg><trkpt lat="0" lon="0"><time>2026-09-21T08:00:00+02:00</time></trkpt><trkpt lat="0" lon="1"><time>2026-09-21T07:00:00Z</time></trkpt></trkseg><trkseg><trkpt lat="1" lon="1"><time>2026-09-21T13:00:00Z</time></trkpt><trkpt lat="1" lon="2"><time>2026-09-21T13:20:30Z</time></trkpt></trkseg></trk>'))
+    expect(parsed.durationMinutes).toBe(80.5)
+    expect(parsed.segments).toHaveLength(2)
+    expect(parsed.trackpoints[0]).toEqual({ lat: 0, lon: 0 })
+    const route = parseGpxRouteOrTrack(gpx('<rte><rtept lat="0" lon="0"><time>2026-09-21T23:00:00Z</time></rtept><rtept lat="0" lon="1"><time>2026-09-22T01:00:00Z</time></rtept></rte>'))
+    expect(route.durationMinutes).toBe(120)
+  })
+  it('keeps importing geometry when timestamps are absent, partial, malformed, impossible or reversed', () => {
+    const start = '2026-09-21T08:00:00Z'
+    for (const [first, last] of [[undefined, undefined], [start, undefined], [undefined, start], [start, 'broken'], [start, '2026-09-21T07:59:59Z'], [start, start], ['2026-02-30T08:00:00Z', '2026-03-02T09:00:00Z'], [start, '2026-09-21T25:00:00Z'], [start, '2026-09-21T10:00:00']]) {
+      const parsed = parseGpxRouteOrTrack(gpx(`<trk><trkseg><trkpt lat="0" lon="0">${first ? `<time>${first}</time>` : ''}</trkpt><trkpt lat="0" lon="1">${last ? `<time>${last}</time>` : ''}</trkpt></trkseg></trk>`))
+      expect(parsed.durationMinutes).toBeUndefined()
+      expect(parsed.distanceKm).toBeGreaterThan(100)
+      if (first || last) expect(parsed.warnings.join(' ')).toMatch(/Zeitstempel/)
+    }
+  })
   it('prefers tracks over simplified routes and sums Haversine legs without a road multiplier or segment gaps', () => {
     const parsed = parseGpxRouteOrTrack(gpx('<wpt lat="0" lon="0.1"><name>Café &amp; Pause</name><desc><![CDATA[<b>Warum hier?</b> & Aussicht]]></desc></wpt><rte><rtept lat="0" lon="0"/><rtept lat="0" lon="40"/></rte><trk><trkseg><trkpt lat="0" lon="0"/><trkpt lat="0" lon="0.1"/></trkseg><trkseg><trkpt lat="40" lon="0"/><trkpt lat="40" lon="0.1"/></trkseg></trk>'))
     expect(parsed.distanceKm).toBeCloseTo(haversineKm({ lat: 0, lon: 0 }, { lat: 0, lon: 0.1 }) + haversineKm({ lat: 40, lon: 0 }, { lat: 40, lon: 0.1 }), 10)

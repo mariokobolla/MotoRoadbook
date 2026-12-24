@@ -540,13 +540,24 @@ Fährdauer. **Anker fügen selbst keine zusätzliche Pause hinzu.**
 Aussichtspunkte und Attraktionen ab; **Tankstellen in OSM suchen** sucht
 um die GPS-Position der Ziel-Unterkunft. Umkreis wahlweise 5 oder 10 km,
 Luftlinie, keine Fahrstrecke. Nur nach Klick wird
-`https://overpass-api.de/api/interpreter` ohne Key kontaktiert, als
-Form-POST mit 20 Sekunden Abfragelimit / 30 Sekunden Client-Timeout.
-Keine automatischen Abrufe, Wiederholungen oder Alternativserver.
-Suchzentrum, Radius, Typ und IP-Adresse gehen an den öffentlichen geteilten
-Dienst; bitte sparsam verwenden. Abbruch beim Schließen / Positionswechsel.
+zuerst der öffentliche OSM-Mirror `https://overpass.private.coffee/api/interpreter`
+ohne Key kontaktiert, als Form-POST. Bei Zeitlimit oder HTTP 5xx folgt genau
+ein Versuch über `https://overpass-api.de/api/interpreter`, jeweils mit
+15 Sekunden Abfrage- und Client-Zeitlimit (insgesamt maximal etwa 30 Sekunden).
+Auch eine als HTTP 200 gemeldete Overpass-Timeout-Antwort löst den Wechsel aus.
+Keine Hintergrundabfragen; bei HTTP 429 / sonstigen 4xx, Netzwerkfehlern,
+ungültigen Daten oder Nutzerabbruch kein weiterer Versuch.
+Suchzentrum, Radius, Typ und IP-Adresse gehen an den jeweiligen öffentlichen
+geteilten Dienst, bei Failover an beide; bitte sparsam verwenden.
+Es werden gezielt Nodes und Ways, keine Relationen abgefragt, mit `out center 25;`:
+maximal 25 Treffer, innerhalb dieser nach Luftlinie sortiert, **nicht garantiert
+die 25 nächsten und keine vollständige Umgebungssuche**.
+Abbruch beim Schließen / Positionswechsel.
 HTTP-Fehler, Überlastung, ungültige und unvollständige Antworten werden
 sichtbar gemeldet, ohne ältere erfolgreiche Ergebnisse als neue auszugeben.
+Ein Fehler zeigt zusätzlich **Stattdessen in Google Maps suchen** für das
+berechnete Suchzentrum (`hl=de`); erst dieser Klick übermittelt Daten an Google.
+Dieselbe Mirror-/Limit-Logik gilt für den 2-km-POI-Snap beim Position-Justieren.
 
 Ergebnisse zeigen vorhandene OSM-Tags zu Marke, Betreiber, Öffnungszeiten,
 Belag, Zugang und Parken. Fehlende Angaben bleiben unbekannt.
@@ -568,6 +579,29 @@ Nur übernommene POIs samt Infos bleiben dauerhaft offline und im Backup;
 übrige Ergebnisse bestehen nur in der geöffneten Ansicht.
 Daten: © OpenStreetMap-Mitwirkende, ODbL. Keine Vollständigkeits-,
 Öffnungs- oder Befahrbarkeitsgarantie.
+
+### Hotelsuche unterwegs und Kurviger-Fahrzeit
+
+Automatische Unterkunfts-Platzhalter werden auf den tatsächlichen Suchort
+gekürzt, etwa „Unterkunft bei Lovćen-Nationalpark noch auswählen.“ auf
+„Lovćen-Nationalpark“. Neben Booking stehen **Google Hotels öffnen** und
+**Suchort kopieren** bereit. Fängt die Booking-App einen Link mit einer alten
+Suche ab: Link gedrückt halten → Im Browser öffnen. Google Hotels erhält nur
+den Suchort und die deutsche Sprache, keine automatische Datums-/Personenauswahl.
+
+Beim GPX-Import und im Etappenformular kann optional die reine
+**Kurviger-Fahrzeit (HH:MM)** ohne Stopps eingegeben werden.
+Der Durchschnitt wird aus GPX-/Etappenkilometern und dieser Dauer ungerundet
+gespeichert; Import von Spur, Distanz und Durchschnitt ist atomar und per Undo
+rückgängig. Leer lassen behält den bisherigen Durchschnitt.
+Durchgehend gültige, nicht rückläufige GPX-Zeitstempel zeigen eine Zeitspanne
+(Summe innerhalb der Segmente, ohne Segmentlücken). Sie können Standzeiten
+enthalten und werden deshalb nicht ungefragt als reine Fahrzeit übernommen.
+Fehlende/ungültige Zeitstempel verhindern den Geometrie-Import nicht.
+Vorhandene Ziel-Verweildauern kommen zur Fahrzeit hinzu.
+Taktung, Ankunft und Sonnenuntergangs-Puffer verwenden den neuen Durchschnitt;
+dies bleibt eine gleichmäßige Durchschnittsplanung, keine Übernahme einzelner
+Kurviger-Segmentfahrzeiten, Verkehrsdaten oder Umweg-Neuberechnung.
 
 ## Funktionsumfang
 

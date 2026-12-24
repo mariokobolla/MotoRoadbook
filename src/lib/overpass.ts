@@ -3,6 +3,13 @@ import { list, numberValue, object, textValue } from './validation'
 import type { RoutepointCategory } from '../types/tour'
 
 export type PoiSearchKind = 'pause' | 'fuel' | 'snap'
+const endpoints = ['https://overpass.private.coffee/api/interpreter', 'https://overpass-api.de/api/interpreter']
+
+export function buildPoiMapsSearchUrl(center: Coordinates, kind: PoiSearchKind) {
+  if (!validCoordinates(center)) throw new Error('Ungültige Koordinaten für die Google-Maps-Alternative.')
+  const label = kind === 'fuel' ? 'Tankstelle' : kind === 'snap' ? 'Parkplatz' : 'Café Restaurant'
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${label} bei ${center.lat},${center.lon}`)}&hl=de`
+}
 export interface OsmPoi extends Coordinates {
   id: number
   type: 'node' | 'way' | 'relation'
@@ -23,8 +30,9 @@ export function osmPoiUrl(poi: Pick<OsmPoi, 'id' | 'type'>) {
 export function buildOverpassQuery(center: Coordinates, radiusKm: number, kind: PoiSearchKind) {
   if (!validCoordinates(center) || !Number.isFinite(radiusKm) || radiusKm < 1 || radiusKm > 10 || !['pause', 'fuel', 'snap'].includes(kind)) throw new Error('POI-Suche: gültige Koordinaten, Suchtyp und Radius von 1–10 km erforderlich.')
   const around = `(around:${Math.round(radiusKm * 1000)},${center.lat},${center.lon})`
-  const filters = kind === 'fuel' ? [`nwr${around}["amenity"="fuel"];`] : kind === 'snap' ? [`nwr${around}["amenity"~"^(parking|cafe|restaurant|fuel)$"];`, `nwr${around}["tourism"="viewpoint"];`] : [`nwr${around}["amenity"~"^(cafe|restaurant|fast_food)$"];`, `nwr${around}["tourism"~"^(viewpoint|attraction)$"];`]
-  return `[out:json][timeout:20];(${filters.join('')});out center tags;`
+  const tags = kind === 'fuel' ? ['["amenity"="fuel"]'] : kind === 'snap' ? ['["amenity"~"^(parking|cafe|restaurant|fuel)$"]', '["tourism"="viewpoint"]'] : ['["amenity"~"^(cafe|restaurant|fast_food)$"]', '["tourism"~"^(viewpoint|attraction)$"]']
+  const filters = tags.flatMap((tag) => ['node', 'way'].map((type) => `${type}${around}${tag};`))
+  return `[out:json][timeout:15];(${filters.join('')});out center 25;`
 }
 export function parseOverpassResponse(value: unknown): OsmPoi[] {
   const response = object(value, 'Overpass-Antwort')
@@ -68,23 +76,34 @@ export function describeOsmPoi(poi: OsmPoi) {
 }
 export async function fetchOverpassPois(center: Coordinates, radiusKm: number, kind: PoiSearchKind, signal?: AbortSignal) {
   const query = buildOverpassQuery(center, radiusKm, kind)
-  const controller = new AbortController()
-  let timedOut = false
-  const abort = () => controller.abort(signal?.reason)
-  if (signal?.aborted) abort()
-  else signal?.addEventListener('abort', abort, { once: true })
-  const timer = setTimeout(() => { timedOut = true; controller.abort() }, 30_000)
-  try {
-    const response = await fetch('https://overpass-api.de/api/interpreter', {
-      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
-      body: new URLSearchParams({ data: query }).toString(), signal: controller.signal,
-      credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer',
-    })
-    if (!response.ok) throw new Error(response.status === 429 ? 'Overpass ist ausgelastet (HTTP 429). Bitte später manuell erneut versuchen.' : `Overpass-Abruf fehlgeschlagen (HTTP ${response.status}).`)
-    const pois = parseOverpassResponse(await response.json()).sort((a, b) => haversineKm(center, a) - haversineKm(center, b))
-    return { pois, fetchedAt: new Date().toISOString() }
-  } catch (error) {
-    if (timedOut) throw new Error('Overpass-Zeitlimit nach 30 Sekunden. Bitte später manuell erneut versuchen.', { cause: error })
-    throw error
-  } finally { clearTimeout(timer); signal?.removeEventListener('abort', abort) }
+  const failures: string[] = []
+  for (const endpoint of endpoints) {
+    signal?.throwIfAborted()
+    const controller = new AbortController()
+    let timedOut = false
+    const abort = () => controller.abort(signal?.reason)
+    signal?.addEventListener('abort', abort, { once: true })
+    const timer = setTimeout(() => { timedOut = true; controller.abort() }, 15_000)
+    try {
+      const response = await fetch(endpoint, {
+        method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
+        body: new URLSearchParams({ data: query }).toString(), signal: controller.signal,
+        credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer',
+      })
+      if (response.status >= 500 && response.status <= 599) { failures.push(`${new URL(endpoint).hostname}: HTTP ${response.status}`); continue }
+      if (!response.ok) throw new Error(response.status === 429 ? 'Overpass ist ausgelastet (HTTP 429). Bitte später manuell erneut versuchen.' : `Overpass-Abruf fehlgeschlagen (HTTP ${response.status}).`)
+      const payload: unknown = await response.json()
+      controller.signal.throwIfAborted()
+      if (typeof payload === 'object' && payload !== null && 'remark' in payload && typeof payload.remark === 'string' && /\b(?:timed?\s*out|timeout)\b/i.test(payload.remark)) {
+        failures.push(`${new URL(endpoint).hostname}: Server-Zeitlimit`); continue
+      }
+      const pois = parseOverpassResponse(payload).sort((a, b) => haversineKm(center, a) - haversineKm(center, b))
+      return { pois, fetchedAt: new Date().toISOString(), endpoint }
+    } catch (error) {
+      signal?.throwIfAborted()
+      if (!timedOut) throw error
+      failures.push(`${new URL(endpoint).hostname}: Zeitlimit nach 15 Sekunden`)
+    } finally { clearTimeout(timer); signal?.removeEventListener('abort', abort); controller.abort() }
+  }
+  throw new Error(`Overpass an beiden Endpunkten fehlgeschlagen: ${failures.join(' · ')}. Bitte später manuell erneut versuchen oder Google Maps nutzen.`)
 }

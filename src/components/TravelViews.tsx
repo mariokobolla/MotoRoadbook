@@ -203,7 +203,7 @@ function StagePlannerContent({ trip, stages, points, accommodations, selectedId,
           <span><Clock3 size={18} aria-hidden="true" /><strong>{driving === undefined ? 'Offen' : formatMinutes(driving)}</strong>reine Fahrzeit (ca.)</span>
           <span><Flag size={18} aria-hidden="true" /><strong>{formatMinutes(stayMinutes)}</strong>geplante Stopps</span>
         </div>
-        <div className="departure-line">Abfahrt: <strong>{stage.departureTime ?? 'Nicht geplant'}</strong><span>Ø {stage.averageSpeedKmh} km/h angenommen</span></div>
+        <div className="departure-line">Abfahrt: <strong>{stage.departureTime ?? 'Nicht geplant'}</strong><span>Ø {formatKm(stage.averageSpeedKmh)} km/h angenommen</span></div>
         <p className="muted text-sm">Fahrzeit aus Distanz und Durchschnitt; ohne Grenzen, Stau oder Fährüberfahrt.</p>
         <div className={`sunset-check ${sunset.status === 'warning' ? 'sunset-warning' : ''}`} role={sunset.status === 'warning' ? 'alert' : 'status'}>
           <Sunset size={21} aria-hidden="true" /><div><h3>Sonnenuntergangs-Check</h3>

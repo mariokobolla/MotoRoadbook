@@ -4,6 +4,8 @@ import { parseBackupJson, restoreBackup, validateBackup } from './backup'
 import { parseGpxRouteOrTrack } from '../lib/routeExport'
 import { saveAccommodation, setStageGpx } from './transfers'
 import { loadStandardChecklist, saveStage, setChecklistChecked } from './planning'
+import { getUndoHistory } from './undo'
+import { drivingMinutes } from '../lib/format'
 
 const databases: MotoRoadbookDatabase[] = []
 async function openDatabase() {
@@ -84,6 +86,25 @@ describe('validated backup replacement', () => {
 })
 
 describe('bookings and GPX persistence', () => {
+  it('atomically imports track, distance and calibrated speed with one Undo and preserves unrelated later notes', async () => {
+    const database = await openDatabase(), stage = (await database.stages.toArray())[0]!
+    await database.stages.update(stage.id, { estimatedDistanceKm: 0, averageSpeedKmh: 0 })
+    const track = parseGpxRouteOrTrack('<gpx><trk><trkseg><trkpt lat="0" lon="0"/><trkpt lat="0" lon="2.1"/></trkseg></trk></gpx>')
+    await setStageGpx(stage.tripId, stage.id, track, database, '05:20')
+    const saved = (await database.stages.get(stage.id))!
+    expect(saved).toMatchObject({ estimatedDistanceKm: track.distanceKm, averageSpeedKmh: track.distanceKm / 320 * 60, notes: stage.notes, importedTrack: { segments: track.segments } })
+    expect(drivingMinutes(saved)).toBe(320)
+    const history = getUndoHistory(database)
+    expect(history.getSnapshot().count).toBe(1)
+    await database.stages.update(stage.id, { notes: 'Spätere unabhängige Notiz' })
+    await history.undo()
+    const restored = (await database.stages.get(stage.id))!
+    expect(restored).toMatchObject({ estimatedDistanceKm: 0, averageSpeedKmh: 0, notes: 'Spätere unabhängige Notiz' })
+    expect(restored.importedTrack).toBeUndefined()
+    await expect(setStageGpx(stage.tripId, stage.id, track, database, '05:80')).rejects.toThrow(/HH:MM/)
+    expect(await database.stages.get(stage.id)).toEqual(restored)
+    expect(history.getSnapshot().count).toBe(0)
+  })
   it('edits shared accommodation IDs and creates/assigns stays atomically without overwriting stage data', async () => {
     const database = await openDatabase(), stage = (await database.stages.toArray())[0]!
     const original = (await database.accommodations.get(stage.endAccommodationId!))!

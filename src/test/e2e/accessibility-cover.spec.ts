@@ -6,7 +6,7 @@ test('scales the real app offline, reads with local German voices, searches Book
   page.on('pageerror', (error) => errors.push(error.stack ?? error.message))
   await page.route(/^https:\/\/tile\.openstreetmap\.(de|org)\//, (route) => route.abort())
   await page.addInitScript(() => {
-    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text: string) => { document.documentElement.dataset.clipboard = text } } })
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (text: string) => { document.documentElement.dataset.clipboard = text } } })
     Object.defineProperty(window, 'SpeechSynthesisUtterance', { value: class { text: string; constructor(text: string) { this.text = text } } })
     Object.defineProperty(window, 'speechSynthesis', { value: {
       getVoices: () => [
@@ -54,6 +54,16 @@ test('scales the real app offline, reads with local German voices, searches Book
   await expect(firstReader).toHaveAttribute('aria-pressed', 'false')
   await page.getByRole('button', { name: 'Vorlesen stoppen: Warum bin ich hier? Stari Most', exact: true }).click()
   const booking = page.getByRole('link', { name: 'Auf Booking.com suchen', exact: true })
+  await page.getByRole('textbox', { name: 'Unterkunft, Ort oder Adresse', exact: true }).fill('Unterkunft bei Lovćen-Nationalpark noch auswählen.')
+  expect(new URL((await booking.getAttribute('href'))!).searchParams.get('ss')).toBe('Lovćen-Nationalpark')
+  const hotels = new URL((await page.getByRole('link', { name: 'Google Hotels öffnen', exact: true }).getAttribute('href'))!)
+  expect(Object.fromEntries(hotels.searchParams)).toEqual({ q: 'Lovćen-Nationalpark', hl: 'de' })
+  await page.getByRole('button', { name: 'Suchort kopieren', exact: true }).click()
+  expect(await page.evaluate(() => document.documentElement.dataset.clipboard)).toBe('Lovćen-Nationalpark')
+  await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async () => { throw new DOMException('Denied', 'NotAllowedError') } } }))
+  await page.getByRole('button', { name: 'Suchort kopieren', exact: true }).click()
+  await expect(page.getByRole('region', { name: 'Booking.com-Unterkunftssuche', exact: true }).getByRole('alert')).toContainText('Kopieren fehlgeschlagen')
+  await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (text: string) => { document.documentElement.dataset.clipboard = text } } }))
   expect(new URL((await booking.getAttribute('href'))!).searchParams.get('checkin')).toBe('2026-09-21')
   await page.getByRole('combobox', { name: 'Übernachtung suchen für', exact: true }).selectOption('tonight')
   const today = await page.evaluate(() => { const date = new Date(); return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}` })

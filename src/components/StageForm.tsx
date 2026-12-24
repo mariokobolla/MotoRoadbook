@@ -2,7 +2,8 @@ import { useState, type FormEvent } from 'react'
 import { ArrowDown, ArrowUp } from 'lucide-react'
 import { Dialog } from './Dialog'
 import { saveStage } from '../db/planning'
-import { stageLabels } from '../lib/format'
+import { formatKm, stageLabels } from '../lib/format'
+import { averageSpeedFromDuration } from '../lib/drivingTime'
 import { addCalendarDays } from '../lib/stageCutter'
 import type { Accommodation, Routepoint, Stage, Trip } from '../types/tour'
 
@@ -23,6 +24,11 @@ export function StageForm({ trip, stages, stage, points, accommodations, onClose
   })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [duration, setDuration] = useState('')
+  let calibratedSpeed: number | undefined, durationError = ''
+  if (duration.trim()) {
+    try { calibratedSpeed = averageSpeedFromDuration(Number(form.estimatedDistanceKm), duration) } catch (error) { durationError = error instanceof Error ? error.message : String(error) }
+  }
   function move(index: number, offset: number) {
     const ids = [...form.routepointIds]
     const id = ids.splice(index, 1)[0]!
@@ -36,7 +42,7 @@ export function StageForm({ trip, stages, stage, points, accommodations, onClose
     try {
       const saved: Stage = {
         ...stage, id: stage?.id ?? crypto.randomUUID(), tripId: trip.id, dayNumber: Number(form.dayNumber), date: form.date,
-        title: form.title, type: form.type, averageSpeedKmh: Number(form.averageSpeedKmh), estimatedDistanceKm: Number(form.estimatedDistanceKm),
+        title: form.title, type: form.type, averageSpeedKmh: duration.trim() ? averageSpeedFromDuration(Number(form.estimatedDistanceKm), duration) : Number(form.averageSpeedKmh), estimatedDistanceKm: Number(form.estimatedDistanceKm),
         routepointIds: form.routepointIds, notes: form.notes,
       }
       delete saved.startAccommodationId; delete saved.endAccommodationId; delete saved.departureTime; delete saved.sunsetTime; delete saved.kurvigerUrl; delete saved.ferry
@@ -59,7 +65,10 @@ export function StageForm({ trip, stages, stage, points, accommodations, onClose
     <label className="story-field">Etappentyp<select value={form.type} onChange={(event) => setForm({ ...form, type: event.target.value as Stage['type'] })}>{Object.entries(stageLabels).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
     <div className="story-input-grid">{(['start', 'end'] as const).map((field) => <label className="story-field" key={field}>{field === 'start' ? 'Start-Unterkunft' : 'Ziel-Unterkunft'}<select value={form[field]} onChange={(event) => setForm({ ...form, [field]: event.target.value })}><option value="">Noch offen</option>{accommodations.map((stay) => <option value={stay.id} key={stay.id}>{stay.name}</option>)}</select></label>)}</div>
     <div className="story-input-grid"><label className="story-field">Abfahrtszeit<input type="time" value={form.departureTime} onChange={(event) => setForm({ ...form, departureTime: event.target.value })} /></label><label className="story-field">Sonnenuntergang (Ortszeit, optional)<input type="time" value={form.sunsetTime} onChange={(event) => setForm({ ...form, sunsetTime: event.target.value })} /></label></div>
-    <div className="story-input-grid"><label className="story-field">Durchschnittsgeschwindigkeit km/h<input type="number" step="any" min="0" required value={form.averageSpeedKmh} onChange={(event) => setForm({ ...form, averageSpeedKmh: event.target.value })} /></label><label className="story-field">Geschätzte Distanz km<input type="number" step="any" min="0" required disabled={!!stage?.importedTrack} value={form.estimatedDistanceKm} onChange={(event) => setForm({ ...form, estimatedDistanceKm: event.target.value })} /></label></div>
+    <div className="story-input-grid"><label className="story-field">Durchschnittsgeschwindigkeit km/h<input type="number" step="any" min="0" required disabled={!!duration.trim()} value={calibratedSpeed ?? form.averageSpeedKmh} onChange={(event) => setForm({ ...form, averageSpeedKmh: event.target.value })} /></label><label className="story-field">Geschätzte Distanz km<input type="number" step="any" min="0" required disabled={!!stage?.importedTrack} value={form.estimatedDistanceKm} onChange={(event) => setForm({ ...form, estimatedDistanceKm: event.target.value })} /></label></div>
+    <label className="story-field">Kurviger-Fahrzeit (HH:MM, optional)<input type="text" placeholder="05:20" value={duration} onChange={(event) => setDuration(event.target.value)} /></label>
+    <p className="page-hint">Reine Fahrzeit ohne Stopps. Mit Eingabe wird der Durchschnitt aus den Kilometern berechnet und ungerundet gespeichert{calibratedSpeed !== undefined ? `: ${formatKm(calibratedSpeed)} km/h` : ''}. Leer lassen behält den manuellen Durchschnitt. Verweildauern kommen zusätzlich dazu; keine Kurviger-Segmentfahrzeiten.</p>
+    {durationError && <p className="notice error" role="alert">{durationError}</p>}
     {stage?.importedTrack && <p className="notice">Die Distanz stammt aus einer importierten GPX-Spur. Für manuelle Kilometer zuerst im Planer „GPX-Spur entfernen“. Geänderte Ziele oder Unterkünfte berechnen die gespeicherte Geometrie nicht neu.</p>}
     <label className="story-field">Kurviger-URL (optional)<input type="url" value={form.kurvigerUrl} onChange={(event) => setForm({ ...form, kurvigerUrl: event.target.value })} /></label>
     <fieldset className="stage-point-picker"><legend>Ziele dieser Etappe</legend>{points.map((point) => <label key={point.id}><input type="checkbox" checked={form.routepointIds.includes(point.id)} onChange={(event) => setForm({ ...form, routepointIds: event.target.checked ? [...form.routepointIds, point.id] : form.routepointIds.filter((id) => id !== point.id) })} />{point.name}</label>)}</fieldset>
@@ -72,6 +81,6 @@ export function StageForm({ trip, stages, stage, points, accommodations, onClose
     {stage?.ferry && form.type !== 'ferry' && <p className="notice">Beim Speichern mit einem anderen Typ werden die bisherigen Fährdetails entfernt.</p>}
     <label className="story-field">Etappennotizen<textarea rows={4} value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })} /></label>
     <p className="page-hint">Der Reisezeitraum wird bei Bedarf erweitert, nicht verkürzt. Bei Zieländerungen werden veraltete Story-Auswahl-IDs entfernt; vorhandene Story-Texte bleiben erhalten und sollten geprüft werden. Distanz und Unterkünfte werden nicht automatisch neu berechnet.</p>
-    </fieldset>{error && <p className="notice error" role="alert">{error}</p>}<div className="dialog-actions"><button className="button secondary" type="button" disabled={busy} onClick={onClose}>Abbrechen</button><button className="button primary" disabled={busy}>{busy ? 'Speichert …' : 'Etappe speichern'}</button></div>
+    </fieldset>{error && <p className="notice error" role="alert">{error}</p>}<div className="dialog-actions"><button className="button secondary" type="button" disabled={busy} onClick={onClose}>Abbrechen</button><button className="button primary" disabled={busy || !!durationError}>{busy ? 'Speichert …' : 'Etappe speichern'}</button></div>
   </form></Dialog>
 }

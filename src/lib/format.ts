@@ -40,7 +40,10 @@ export function formatMinutes(minutes: number) {
 export function drivingMinutes(stage: Stage): number | undefined {
   if (stage.type === 'rest' || stage.estimatedDistanceKm === 0) return 0
   if (stage.averageSpeedKmh <= 0) return undefined
-  return stage.estimatedDistanceKm / stage.averageSpeedKmh * 60
+  const minutes = stage.estimatedDistanceKm / stage.averageSpeedKmh * 60
+  const nearest = Math.round(minutes)
+  // Avoid adding a minute when reversing a duration-derived speed with floating-point noise.
+  return Math.abs(minutes - nearest) <= Number.EPSILON * Math.max(1, Math.abs(minutes)) * 8 ? nearest : minutes
 }
 
 export function stagePoints(stage: Stage, points: Routepoint[]) {

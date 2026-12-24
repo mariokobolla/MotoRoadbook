@@ -13,6 +13,7 @@ export interface ParsedGpx {
   trackpoints: TrackPoint[]
   segments: TrackPoint[][]
   distanceKm: number
+  durationMinutes?: number
   warnings: string[]
 }
 export interface ParsedKml { points: RoutepointIdea[]; warnings: string[] }
@@ -149,13 +150,37 @@ export function generateZumoGpx(trip: Trip, stages: readonly Stage[], accommodat
   return `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="MotoRoadbook" xmlns="http://www.topografix.com/GPX/1/1"><metadata><name>${escapeXml(trip.name)}</name></metadata>\n${waypoints}\n${routeXml}\n${tracks}\n</gpx>`
 }
 
+function gpxDuration(segments: XmlNode[][], warnings: string[]) {
+  if (!segments.some((segment) => segment.some((point) => point.time !== undefined))) return undefined
+  let total = 0, previous: number | undefined
+  for (const segment of segments) {
+    let first: number | undefined, last: number | undefined
+    for (const point of segment) {
+      const value = typeof point.time === 'string' ? point.time.trim() : ''
+      const timestamp = Date.parse(value)
+      const day = Date.parse(`${value.slice(0, 10)}T00:00:00Z`)
+      if (!/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:(?:0\d|1[0-3]):[0-5]\d|14:00))$/.test(value) ||
+        !Number.isFinite(timestamp) || !Number.isFinite(day) || new Date(day).toISOString().slice(0, 10) !== value.slice(0, 10) || (previous !== undefined && timestamp < previous)) {
+        warnings.push('GPX-Zeitstempel fehlen teilweise, sind ungültig oder rückläufig. Keine verlässliche Zeitspanne; Kurviger-Fahrzeit bei Bedarf manuell eingeben.')
+        return undefined
+      }
+      first ??= timestamp
+      last = timestamp; previous = timestamp
+    }
+    if (first !== undefined && last !== undefined) total += last - first
+  }
+  if (total <= 0) { warnings.push('GPX-Zeitstempel liefern keine positive Zeitspanne. Kurviger-Fahrzeit bei Bedarf manuell eingeben.'); return undefined }
+  return total / 60_000
+}
+
 export function parseGpxRouteOrTrack(xmlText: string): ParsedGpx {
   const root = readXml(xmlText, 'gpx')
   const tracks = children(root.trk)
   const routes = children(root.rte)
-  const trackSegments = tracks.flatMap((track) => children(track.trkseg).map((segment) => children(segment.trkpt).map(gpxPoint))).filter((segment) => segment.length)
+  const trackSegments = tracks.flatMap((track) => children(track.trkseg).map((segment) => children(segment.trkpt))).filter((segment) => segment.length)
   const source = trackSegments.length ? 'track' : 'route'
-  const segments = source === 'track' ? trackSegments : routes.map((route) => children(route.rtept).map(gpxPoint)).filter((segment) => segment.length)
+  const nodes = source === 'track' ? trackSegments : routes.map((route) => children(route.rtept)).filter((segment) => segment.length)
+  const segments = nodes.map((segment) => segment.map(gpxPoint))
   if (!segments.length) throw new Error('GPX enthält weder Trackpoints noch eine Route. Eine reine Wegpunkt-Datei liefert keine Streckendistanz.')
   const waypointNodes = children(root.wpt)
   const routeNodes = routes.flatMap((route) => children(route.rtept))
@@ -163,9 +188,11 @@ export function parseGpxRouteOrTrack(xmlText: string): ParsedGpx {
   const warnings: string[] = []
   if ((source === 'track' ? tracks.length : routes.length) > 1) warnings.push('Mehrere Tracks / Routen werden gemeinsam übernommen. Bitte prüfen, ob diese Datei wirklich nur die gewünschte Etappe enthält.')
   if (segments.length > 1) warnings.push('Segmentgrenzen bleiben erhalten; Lücken zwischen Segmenten zählen nicht als Strecke.')
+  const durationMinutes = gpxDuration(nodes, warnings)
   return {
     name: text((source === 'track' ? tracks[0] : routes[0])?.name).trim() || 'Importierte GPX-Spur',
     source, waypoints, segments, trackpoints: segments.flat(), distanceKm: trackDistanceKm(segments), warnings,
+    ...(durationMinutes !== undefined ? { durationMinutes } : {}),
   }
 }
 

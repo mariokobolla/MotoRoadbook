@@ -49,11 +49,14 @@ test('switches to an offline SVG, explicitly searches OSM, adopts stops with Und
   page.on('pageerror', (error) => errors.push(error.message))
   await page.route(/^https:\/\/tile\.openstreetmap\.(de|org)\//, (route) => route.abort())
   let calls = 0, fail = false
-  await page.route('https://overpass-api.de/api/interpreter', async (route) => {
+  await page.route(/^https:\/\/(?:overpass\.private\.coffee|overpass-api\.de)\/api\/interpreter$/, async (route) => {
     calls++
     const query = new URLSearchParams(route.request().postData() ?? '').get('data')!
     expect(route.request().method()).toBe('POST')
     if (fail) return route.fulfill({ status: 429, body: 'Busy' })
+    if (new URL(route.request().url()).hostname === 'overpass.private.coffee') return route.fulfill({ status: 503, body: 'Mirror busy' })
+    expect(query).toContain('out center 25;')
+    expect(query).not.toContain('nwr')
     const match = /around:(\d+),(-?[\d.]+),(-?[\d.]+)/.exec(query)!
     const fuel = query.includes('"fuel"')
     const lat = Number(match[2]), lon = Number(match[3])
@@ -80,7 +83,10 @@ test('switches to an offline SVG, explicitly searches OSM, adopts stops with Und
   await page.getByRole('button', { name: 'Etappe bearbeiten', exact: true }).click()
   const form = page.getByRole('dialog', { name: 'Etappe bearbeiten', exact: true })
   await form.getByRole('spinbutton', { name: 'Geschätzte Distanz km', exact: true }).fill('600')
-  await form.getByRole('spinbutton', { name: 'Durchschnittsgeschwindigkeit km/h', exact: true }).fill('60')
+  await form.getByRole('spinbutton', { name: 'Durchschnittsgeschwindigkeit km/h', exact: true }).fill('45')
+  await form.getByRole('textbox', { name: 'Kurviger-Fahrzeit (HH:MM, optional)', exact: true }).fill('10:00')
+  await expect(form.getByRole('spinbutton', { name: 'Durchschnittsgeschwindigkeit km/h', exact: true })).toHaveValue('60')
+  await expect(form.getByRole('spinbutton', { name: 'Durchschnittsgeschwindigkeit km/h', exact: true })).toBeDisabled()
   await form.getByLabel('Abfahrtszeit', { exact: true }).fill('08:00')
   await form.getByRole('button', { name: 'Etappe speichern', exact: true }).click()
   const planning = page.getByRole('region', { name: 'Tour-Taktung & OSM-Stopps', exact: true })
@@ -96,6 +102,7 @@ test('switches to an offline SVG, explicitly searches OSM, adopts stops with Und
   fail = true
   await coffee.getByRole('button', { name: 'Pausen-POIs in OSM suchen', exact: true }).click()
   await expect(coffee.getByRole('alert')).toContainText('429')
+  await expect(coffee.getByRole('link', { name: 'Stattdessen in Google Maps suchen', exact: true })).toHaveAttribute('href', /^https:\/\/www.google.com\/maps\/search\/\?api=1&query=.+&hl=de$/)
   await expect(coffee.getByRole('heading', { name: 'OSM Kaffeeplatz', exact: true })).toBeVisible()
   await coffee.getByRole('button', { name: 'Als Etappenziel übernehmen', exact: true }).click()
   await expect(page.locator('.stage-points').getByRole('heading', { name: 'OSM Kaffeeplatz', exact: true })).toBeVisible()
@@ -127,6 +134,6 @@ test('switches to an offline SVG, explicitly searches OSM, adopts stops with Und
     await page.setViewportSize({ width, height: 844 })
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   }
-  expect(calls).toBe(3)
+  expect(calls).toBe(5)
   expect(errors).toEqual([])
 })

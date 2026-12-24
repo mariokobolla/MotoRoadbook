@@ -7,7 +7,7 @@ test('adjusts by drag / click / smart paste, snaps explicitly to POIs, gates Goo
   page.on('pageerror', (error) => errors.push(error.message))
   await page.route(/^https:\/\/tile\.openstreetmap\.(de|org)\//, (route) => route.fulfill({ path: resolve('public', 'icons', 'icon-192.png'), contentType: 'image/png' }))
   let searches = 0, previews = 0
-  await page.route('https://overpass-api.de/api/interpreter', async (route) => {
+  await page.route(/^https:\/\/(?:overpass\.private\.coffee|overpass-api\.de)\/api\/interpreter$/, async (route) => {
     searches++
     const query = new URLSearchParams(route.request().postData() ?? '').get('data')
     expect(query).toContain('around:2000,42.7,22.3')
