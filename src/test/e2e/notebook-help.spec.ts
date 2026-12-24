@@ -19,7 +19,7 @@ test('auto-saves offline across navigation, logs only on opt-in, builds a separa
   test.setTimeout(150_000)
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
-  await page.route('https://tile.openstreetmap.org/**', (route) => route.abort())
+  await page.route(/^https:\/\/tile\.openstreetmap\.(de|org)\//, (route) => route.abort())
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text: string) => { document.documentElement.dataset.clipboard = text } } })
   })

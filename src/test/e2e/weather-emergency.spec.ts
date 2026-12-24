@@ -6,7 +6,7 @@ test('loads weather only explicitly, keeps distinct offline caches and appends a
   test.setTimeout(120_000)
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
-  await page.route('https://tile.openstreetmap.org/**', (route) => route.abort())
+  await page.route(/^https:\/\/tile\.openstreetmap\.(de|org)\//, (route) => route.abort())
   let today = '', requests = 0, fail = false
   await page.route('https://api.open-meteo.com/**', async (route) => {
     requests++
@@ -96,7 +96,7 @@ test('loads weather only explicitly, keeps distinct offline caches and appends a
 
 test('uses live cover chips and requires explicit Gemini consent before a validated, non-imported proposal', async ({ page }) => {
   test.setTimeout(120_000)
-  await page.route('https://tile.openstreetmap.org/**', (route) => route.abort())
+  await page.route(/^https:\/\/tile\.openstreetmap\.(de|org)\//, (route) => route.abort())
   await page.addInitScript(() => localStorage.setItem('motoroadbook.geminiApiKey', 'test-placeholder'))
   let calls = 0
   await page.route('https://generativelanguage.googleapis.com/**', async (route) => {

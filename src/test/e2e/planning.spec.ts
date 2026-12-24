@@ -5,7 +5,7 @@ test('imports, maps, sorts, cuts and edits a plan with persistent offline data',
   test.setTimeout(120_000)
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
-  await page.route('https://tile.openstreetmap.org/**', (route) => route.abort())
+  await page.route(/^https:\/\/tile\.openstreetmap\.(de|org)\//, (route) => route.abort())
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text: string) => { document.documentElement.dataset.testClipboard = text } } })
   })
@@ -37,7 +37,7 @@ test('imports, maps, sorts, cuts and edits a plan with persistent offline data',
   const ideas = [idea, { ...idea, name: 'Import-C', lon: 18.2 }, { ...idea, name: 'Import-B', lon: 18.1 }]
   await importer.getByRole('textbox', { name: '2. JSON-Ergebnis einfügen', exact: true }).fill(`\`\`\`json\n${JSON.stringify(ideas)}\n\`\`\``)
   await expect(importer.getByRole('link', { name: 'Maps-Check', exact: true })).toHaveCount(3)
-  await expect(importer.getByRole('link', { name: 'Maps-Check', exact: true }).first()).toHaveAttribute('href', 'https://www.google.com/maps/search/?api=1&query=43,18')
+  await expect(importer.getByRole('link', { name: 'Maps-Check', exact: true }).first()).toHaveAttribute('href', 'https://www.google.com/maps/search/?api=1&query=43,18&hl=de')
   expect((await snapshot()).points).toHaveLength(9)
   await importer.getByRole('button', { name: '3 Ziele importieren', exact: true }).click()
   await expect(importer).toHaveCount(0)
@@ -58,7 +58,7 @@ test('imports, maps, sorts, cuts and edits a plan with persistent offline data',
     return bounds.width >= 44 && bounds.height >= 44
   }))).toBe(true)
   await page.locator('.leaflet-marker-icon').first().click()
-  await expect(page.locator('.leaflet-popup-content a')).toHaveAttribute('href', /google\.com\/maps\/search/)
+  await expect(page.locator('.leaflet-popup-content a')).toHaveAttribute('href', /google\.com\/maps\/search\/\?.*&hl=de$/)
   await page.locator('.leaflet-popup-close-button').click()
   const names = page.locator('.pearl-list .pearl-point-copy > strong')
   await expect(names).toHaveText(['Import-A', 'Import-C', 'Import-B'])

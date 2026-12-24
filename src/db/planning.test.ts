@@ -83,7 +83,7 @@ describe('atomic planning operations', () => {
     expect(await database.routepoints.count()).toBe(count)
     await expect(importIdeas('missing', [idea], database)).rejects.toThrow(/Reise/)
     const added = await importIdeas(seedTrip.id, [idea], database)
-    expect(added[0]).toMatchObject({ tripId: seedTrip.id, googleMapsUrl: 'https://www.google.com/maps/search/?api=1&query=43,18' })
+    expect(added[0]).toMatchObject({ tripId: seedTrip.id, googleMapsUrl: 'https://www.google.com/maps/search/?api=1&query=43,18&hl=de' })
     expect(await database.routepoints.get(added[0]!.id)).toEqual(added[0])
   })
   it('cleans point references, selected story IDs and stored chain endpoints without erasing written stories', async () => {

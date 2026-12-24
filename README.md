@@ -4,7 +4,9 @@ Offline-fähige Motorrad-Reiseplanung mit React, TypeScript, Vite, Tailwind CSS,
 Lucide und Dexie (IndexedDB). GPX/KML verarbeitet `fast-xml-parser` lokal.
 Kein Backend, kein Konto und keine externen Fonts.
 Leaflet lädt in Kartenansichten online OpenStreetMap-Kacheln; Planung und
-Koordinaten bleiben offline nutzbar.
+Koordinaten bleiben offline nutzbar. Standard ist **Deutsch (OSM.de)**;
+**Kartensprache → Lokal (OSM.org)** wechselt zur lokalen Beschriftung.
+Deutsche / lateinische Namen hängen von den verfügbaren Kartendaten ab.
 
 ## Starten
 
@@ -73,6 +75,8 @@ aktiviert. Die Manifest-Konfiguration einschließlich maskierbarer PNG-Icons
 liegt in `vite.config.ts`. Das Manifest wird beim Build erzeugt.
 Reiseformulare, Packliste und Story-Ansicht werden bei Bedarf geladen, bleiben
 im Produktionsbuild aber vollständig im Offline-Cache enthalten.
+Die Vendor-Bibliotheken Leaflet, Dexie, Lucide und fast-xml-parser liegen in
+getrennten Build-Chunks, die ebenfalls vollständig vorgehalten werden.
 
 **Offline-Grenze:** Es gibt keine Offline-Kartenkacheln, Navigation
 oder heruntergeladenen Webseiten. Marker, Verbindungslinie und Zielreihenfolge
@@ -861,13 +865,18 @@ nicht um. Ein manuell erweiterter Reisezeitraum wird nicht automatisch verkürzt
 **Karten und Datenschutz:** Leaflet und sein CSS werden lokal gebündelt und
 vom Service Worker vorgehalten. OSM-Kacheln werden nur online geladen,
 nicht vom Service Worker zwischengespeichert oder massenhaft heruntergeladen.
-Beim Öffnen einer Karte erhält `tile.openstreetmap.org` die IP-Adresse und
-angefragte Kartenausschnitte; Attribution und
+Beim Online-Öffnen einer Karte erhält standardmäßig `tile.openstreetmap.de`,
+nach bewusster Sprachumschaltung alternativ `tile.openstreetmap.org`, die
+IP-Adresse und angefragte Kartenausschnitte. Der Wechsel lädt Kacheln des
+gewählten Anbieters; in der Offline-Skizze wird keiner angefragt. Attribution,
+[Hinweise des deutschen Kartenanbieters](https://www.openstreetmap.de/karte/)
+und die
 [OSM-Kachelnutzungsregeln](https://operations.osmfoundation.org/policies/tiles/)
 beachten. Ohne Netz oder bei Kachelfehlern erscheint:
 **„Kartenkacheln nur online – Reihenfolge & Koordinaten bleiben offline verfügbar“**.
 Marker, Popups, Linie und die danebenstehende Koordinatenliste funktionieren
-trotzdem. Maps-Check öffnet Google Maps erst nach Klick.
+trotzdem. Alle generierten Maps-Check-Links öffnen Google Maps erst nach
+Klick und enthalten `hl=de` für die deutsche Sprachvorgabe.
 
 Unit-Tests decken Parser, Haversine/1,35-Faktor, Endpunkte, Sortierung,
 Schnittgrenzen, Aufenthalte, Warnungen und atomare Datenoperationen ab.

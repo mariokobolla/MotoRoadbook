@@ -1,5 +1,6 @@
 import type { Accommodation, CountryInfo, Routepoint, Stage, Trip } from '../types/tour'
 import { referenceCountries } from './countries'
+import { mapsCheckUrl } from '../lib/geo'
 
 const tripId = 'balkan-test-tour'
 
@@ -32,33 +33,33 @@ export const seedRoutepoints: Routepoint[] = [
     lat: 43.3373, lon: 17.8148, stayMinutes: 60,
     description: 'Die alte Brücke und die Gassen von Mostar entdecken. Zeit für einen bosnischen Kaffee am Fluss lassen.',
     links: [], wikipediaUrl: 'https://de.wikipedia.org/wiki/Stari_most',
-    googleMapsUrl: 'https://www.google.com/maps/search/?api=1&query=43.3373,17.8148',
+    googleMapsUrl: mapsCheckUrl({ lat: 43.3373, lon: 17.8148 }),
   },
   {
     id: 'point-blagaj', tripId, name: 'Quelle der Buna', category: 'sight',
     lat: 43.2564, lon: 17.903, stayMinutes: 45,
     description: 'Ein kurzer Abstecher zur smaragdgrünen Karstquelle bei Blagaj, direkt unter der Felswand.',
     links: [], wikipediaUrl: 'https://de.wikipedia.org/wiki/Buna_(Neretva)',
-    googleMapsUrl: 'https://www.google.com/maps/search/?api=1&query=43.2564,17.903',
+    googleMapsUrl: mapsCheckUrl({ lat: 43.2564, lon: 17.903 }),
   },
   {
     id: 'point-sarajevo', tripId, name: 'Baščaršija', category: 'food',
     lat: 43.8591, lon: 18.4314, stayMinutes: 90,
     description: 'Zu Fuß durch Sarajevos alten Basar und zum Abendessen einkehren. Das Motorrad bleibt an der Unterkunft.',
-    links: [], googleMapsUrl: 'https://www.google.com/maps/search/?api=1&query=43.8591,18.4314',
+    links: [], googleMapsUrl: mapsCheckUrl({ lat: 43.8591, lon: 18.4314 }),
   },
   {
     id: 'point-piva', tripId, name: 'Piva-Schlucht', category: 'sight',
     lat: 43.1689, lon: 18.85, stayMinutes: 30,
     description: 'Türkisblaues Wasser, steile Felsen und Tunnel. Nur an sicheren Haltebuchten für Fotos anhalten.',
-    links: [], googleMapsUrl: 'https://www.google.com/maps/search/?api=1&query=43.1689,18.85',
+    links: [], googleMapsUrl: mapsCheckUrl({ lat: 43.1689, lon: 18.85 }),
   },
   {
     id: 'point-sedlo', tripId, name: 'Sedlo-Pass', category: 'pass',
     lat: 43.1003, lon: 19.0505, stayMinutes: 30,
     description: 'Die große Durmitor-Panoramarunde: schmale Straßen, weite Bergwiesen und ein Pass auf rund 1.900 Metern.',
     links: [], wikipediaUrl: 'https://de.wikipedia.org/wiki/Durmitor',
-    googleMapsUrl: 'https://www.google.com/maps/search/?api=1&query=43.1003,19.0505',
+    googleMapsUrl: mapsCheckUrl({ lat: 43.1003, lon: 19.0505 }),
   },
   {
     id: 'point-fuel', tripId, name: 'Tankstopp Žabljak', category: 'fuel',
@@ -71,13 +72,13 @@ export const seedRoutepoints: Routepoint[] = [
     lat: 42.4247, lon: 18.7712, stayMinutes: 60,
     description: 'Von den Bergen ans Meer. An der Bucht ankommen und am Wasser den Tag ausklingen lassen.',
     links: [], wikipediaUrl: 'https://de.wikipedia.org/wiki/Bucht_von_Kotor',
-    googleMapsUrl: 'https://www.google.com/maps/search/?api=1&query=42.4247,18.7712',
+    googleMapsUrl: mapsCheckUrl({ lat: 42.4247, lon: 18.7712 }),
   },
   {
     id: 'point-ferry', tripId, name: 'Fähre Kamenari', category: 'ferry',
     lat: 42.4667, lon: 18.675, stayMinutes: 30,
     description: 'Die Bucht von Lepetane nach Kamenari queren. Betrieb und Wartezeit aktuell prüfen.',
-    links: [], googleMapsUrl: 'https://www.google.com/maps/search/?api=1&query=42.4667,18.675',
+    links: [], googleMapsUrl: mapsCheckUrl({ lat: 42.4667, lon: 18.675 }),
   },
   {
     id: 'point-lovcen', tripId, name: 'Lovćen-Nationalpark', category: 'pass',

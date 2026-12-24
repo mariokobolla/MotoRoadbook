@@ -1,10 +1,53 @@
 import { expect, test } from '@playwright/test'
+import { resolve } from 'node:path'
+
+test('defaults to German tiles, switches provider without resetting the map and keeps the sketch tile-free', async ({ page }) => {
+  const errors: string[] = [], hosts: string[] = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  await page.route(/^https:\/\/tile\.openstreetmap\.(de|org)\//, async (route) => {
+    hosts.push(new URL(route.request().url()).hostname)
+    await route.fulfill({ path: resolve('public', 'icons', 'icon-192.png'), contentType: 'image/png' })
+  })
+  await page.goto('./')
+  const nav = page.getByRole('navigation', { name: 'Mobile Hauptnavigation', exact: true })
+  await nav.getByRole('button', { name: 'Etappen', exact: true }).click()
+  const map = page.getByRole('region', { name: 'Kartenübersicht', exact: true })
+  const language = map.getByRole('combobox', { name: 'Kartensprache', exact: true })
+  await expect(language).toHaveValue('de')
+  await expect(map.locator('.leaflet-tile-loaded').first()).toBeVisible()
+  await expect(map.locator('.leaflet-control-attribution')).toContainText('OpenStreetMap-Mitwirkende, Kacheln: openstreetmap.de')
+  expect(hosts).toContain('tile.openstreetmap.de')
+  expect(hosts).not.toContain('tile.openstreetmap.org')
+  await map.locator('.leaflet-map-pane').evaluate((pane) => { pane.setAttribute('data-test-retained', 'yes') })
+  await language.selectOption('local')
+  await expect(map.locator('.leaflet-tile-loaded').first()).toHaveAttribute('src', /^https:\/\/tile\.openstreetmap\.org\//)
+  await expect(map.locator('.leaflet-control-attribution')).toContainText('Kacheln: openstreetmap.org')
+  await expect(map.locator('.map-disclaimer')).toContainText('Online-Kacheln: tile.openstreetmap.org')
+  await expect(map.locator('.leaflet-map-pane')).toHaveAttribute('data-test-retained', 'yes')
+  expect(hosts).toContain('tile.openstreetmap.org')
+  await map.locator('.leaflet-control-zoom-in').click()
+  await expect(map.locator('.leaflet-tile-loaded').first()).toBeVisible()
+  await language.selectOption('de')
+  await expect(map.locator('.leaflet-tile-loaded').first()).toHaveAttribute('src', /^https:\/\/tile\.openstreetmap\.de\//)
+  await map.locator('.route-number-icon').first().click()
+  await expect(map.locator('.leaflet-popup-content a')).toHaveAttribute('href', /&hl=de$/)
+  await map.getByRole('combobox', { name: 'Kartenmodus', exact: true }).selectOption('offline')
+  await expect(map.locator('.offline-route-svg')).toBeVisible()
+  await page.waitForLoadState('networkidle')
+  const calls = hosts.length
+  await language.selectOption('local')
+  await expect(map.locator('.leaflet-tile')).toHaveCount(0)
+  await expect(map.locator('.offline-route-svg')).toBeVisible()
+  await expect(map.locator('.sketch-legend a').first()).toHaveAttribute('href', /&hl=de$/)
+  expect(hosts).toHaveLength(calls)
+  expect(errors).toEqual([])
+})
 
 test('switches to an offline SVG, explicitly searches OSM, adopts stops with Undo and retains rules / POI details offline', async ({ page, context }) => {
   test.setTimeout(150_000)
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
-  await page.route('https://tile.openstreetmap.org/**', (route) => route.abort())
+  await page.route(/^https:\/\/tile\.openstreetmap\.(de|org)\//, (route) => route.abort())
   let calls = 0, fail = false
   await page.route('https://overpass-api.de/api/interpreter', async (route) => {
     calls++
@@ -49,7 +92,7 @@ test('switches to an offline SVG, explicitly searches OSM, adopts stops with Und
   await expect(coffee.getByRole('heading', { name: 'OSM Kaffeeplatz', exact: true })).toBeVisible()
   await expect(coffee.getByText(/^Belag am Objekt:.*unbefestigt \/ Schotter möglich/)).toBeVisible()
   await expect(coffee.getByText(/^Öffnungszeiten: Mo-Su/)).toBeVisible()
-  await expect(coffee.getByRole('link', { name: 'Öffnungszeiten & Straße in Google Maps prüfen', exact: true })).toHaveAttribute('href', /^https:\/\/www.google.com\/maps\/search\/\?api=1&query=/)
+  await expect(coffee.getByRole('link', { name: 'Öffnungszeiten & Straße in Google Maps prüfen', exact: true })).toHaveAttribute('href', /^https:\/\/www.google.com\/maps\/search\/\?api=1&query=[^&]+&hl=de$/)
   fail = true
   await coffee.getByRole('button', { name: 'Pausen-POIs in OSM suchen', exact: true }).click()
   await expect(coffee.getByRole('alert')).toContainText('429')

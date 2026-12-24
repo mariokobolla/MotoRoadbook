@@ -14,7 +14,7 @@ describe('offline SVG projection', () => {
     expect(markup.match(/class="sketch-route"/g)).toHaveLength(2)
     expect(markup).toContain('1. Stari Most')
     expect(markup).toContain('Unterkunft: Gästehaus Dubrovnik')
-    expect(markup).toContain('query=43.3373,17.8148')
+    expect(markup).toContain('query=43.3373,17.8148&amp;hl=de')
     expect(markup).toContain('sketch-north')
     expect(markup).toContain('sketch-scale')
   })

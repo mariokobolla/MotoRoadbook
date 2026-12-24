@@ -15,7 +15,7 @@ describe('geographic estimates', () => {
   it('handles the dateline and antipodes and rejects invalid GPS before generating links', () => {
     expect(haversineKm(point('a', 179.5), point('b', -179.5))).toBeCloseTo(111.195, 3)
     expect(haversineKm(point('a', 0), point('b', 180))).toBeCloseTo(20015.114, 3)
-    expect(mapsCheckUrl({ lat: -12.5, lon: 130 })).toBe('https://www.google.com/maps/search/?api=1&query=-12.5,130')
+    expect(mapsCheckUrl({ lat: -12.5, lon: 130 })).toBe('https://www.google.com/maps/search/?api=1&query=-12.5,130&hl=de')
     expect(() => haversineKm({ lat: NaN, lon: 0 }, point('b', 0))).toThrow()
     expect(() => mapsCheckUrl({ lat: 91, lon: 0 })).toThrow()
   })

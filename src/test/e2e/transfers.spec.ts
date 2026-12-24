@@ -15,7 +15,7 @@ test('exchanges JSON, bookings, Garmin GPX and MyMaps KML entirely offline', asy
   test.setTimeout(120_000)
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.stack ?? error.message))
-  await page.route('https://tile.openstreetmap.org/**', (route) => route.abort())
+  await page.route(/^https:\/\/tile\.openstreetmap\.(de|org)\//, (route) => route.abort())
   await page.goto('./')
   await expect(page.getByRole('heading', { name: 'Balkan Test-Tour', exact: true })).toBeVisible()
   await page.evaluate(async () => { await navigator.serviceWorker.ready })
@@ -74,7 +74,7 @@ test('exchanges JSON, bookings, Garmin GPX and MyMaps KML entirely offline', asy
     buffer: Buffer.from('<kml xmlns="http://www.opengis.net/kml/2.2"><Document><Folder><Placemark><name>MyMaps Café</name><description><![CDATA[Parkplatz & Pause]]></description><Point><coordinates>17.9,43.4,0</coordinates></Point></Placemark></Folder></Document></kml>'),
   })
   const kmlPreview = page.getByRole('dialog', { name: 'KML-Ziele prüfen', exact: true })
-  await expect(kmlPreview.getByRole('link', { name: 'Maps-Check', exact: true })).toHaveAttribute('href', 'https://www.google.com/maps/search/?api=1&query=43.4,17.9')
+  await expect(kmlPreview.getByRole('link', { name: 'Maps-Check', exact: true })).toHaveAttribute('href', 'https://www.google.com/maps/search/?api=1&query=43.4,17.9&hl=de')
   await kmlPreview.getByRole('button', { name: '1 KML-Ziele importieren', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'MyMaps Café', exact: true })).toBeVisible()
   pending = page.waitForEvent('download')
@@ -123,7 +123,7 @@ test('exchanges JSON, bookings, Garmin GPX and MyMaps KML entirely offline', asy
 })
 
 test('prints an offline A4 cover and exactly one page per sample stage without navigation or controls', async ({ page, context }) => {
-  await page.route('https://tile.openstreetmap.org/**', (route) => route.abort())
+  await page.route(/^https:\/\/tile\.openstreetmap\.(de|org)\//, (route) => route.abort())
   await page.goto('./')
   await expect(page.getByRole('heading', { name: 'Balkan Test-Tour', exact: true })).toBeVisible()
   await page.evaluate(async () => { await navigator.serviceWorker.ready })

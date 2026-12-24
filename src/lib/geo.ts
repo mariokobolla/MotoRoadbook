@@ -10,7 +10,7 @@ export function validCoordinates(point: Coordinates) {
 
 export function mapsCheckUrl(point: Coordinates) {
   if (!validCoordinates(point)) throw new Error('Ungültige GPS-Koordinaten für den Maps-Check.')
-  return `https://www.google.com/maps/search/?api=1&query=${point.lat},${point.lon}`
+  return `https://www.google.com/maps/search/?api=1&query=${point.lat},${point.lon}&hl=de`
 }
 
 export function haversineKm(from: Coordinates, to: Coordinates) {

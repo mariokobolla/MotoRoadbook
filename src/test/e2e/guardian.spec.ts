@@ -9,7 +9,7 @@ interface GuardianMock {
 declare global { interface Window { guardianMock: GuardianMock } }
 
 test.beforeEach(async ({ page }) => {
-  await page.route('https://tile.openstreetmap.org/**', (route) => route.abort())
+  await page.route(/^https:\/\/tile\.openstreetmap\.(de|org)\//, (route) => route.abort())
   await page.addInitScript(() => {
     const successes: PositionCallback[] = [], failures: (PositionErrorCallback | null | undefined)[] = []
     const mock: GuardianMock = {
@@ -117,6 +117,7 @@ test('reports permission, temporary failures, inaccurate and stale fixes without
   const toggle = page.getByRole('button', { name: 'Tour-Wächter (GPS)', exact: true })
   const guardian = page.getByRole('region', { name: 'Tour-Wächter-Status', exact: true })
   await toggle.click()
+  await expect(guardian).toContainText('warte auf einen neuen Standort', { timeout: 30_000 })
   await page.evaluate(() => window.guardianMock.fail(3))
   await expect(guardian).toContainText('GPS-Zeitlimit')
   await expect(toggle).toHaveAttribute('aria-pressed', 'true')

@@ -675,7 +675,7 @@ input[type="file"]::file-selector-button { background: var(--green-soft); color:
 .emergency-kit .button, .weather-card .button { white-space: normal; max-width: 100%; }
 
 .undo-controls { min-width: 0; max-width: 100%; }
-.map-mode-controls { padding: 12px; }
+.map-mode-controls { display: flex; flex-wrap: wrap; gap: 12px 24px; padding: 12px; }
 .route-stay-icon { display: grid; place-items: center; background: var(--surface); color: var(--green); border: 2px solid var(--green); border-radius: 6px; font-size: 16px; font-weight: bold; }
 .map-mode-controls label { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; font-size: .875rem; }
 .map-mode-controls select { min-height: 44px; max-width: 100%; border: 1px solid var(--line); background: var(--surface); padding: 8px; border-radius: 6px; }

@@ -5,6 +5,18 @@ import { VitePWA } from 'vite-plugin-pwa'
 
 export default defineConfig({
   base: process.env.GITHUB_ACTIONS ? '/MotoRoadbook/' : '/',
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          const path = id.replaceAll('\\', '/')
+          for (const library of ['leaflet', 'dexie', 'lucide-react', 'fast-xml-parser']) {
+            if (path.includes(`/node_modules/${library}/`)) return `vendor-${library}`
+          }
+        },
+      },
+    },
+  },
   plugins: [
     react(),
     tailwindcss(),

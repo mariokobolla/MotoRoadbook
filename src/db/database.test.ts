@@ -25,6 +25,9 @@ describe('offline database', () => {
     const stages = await database.stages.orderBy('[tripId+dayNumber]').toArray()
     const points = await database.routepoints.toArray()
     const stays = await database.accommodations.toArray()
+    for (const point of points.filter((point) => point.googleMapsUrl)) {
+      expect(new URL(point.googleMapsUrl!).searchParams.get('hl')).toBe('de')
+    }
     expect(stages).toHaveLength(7)
     expect(new Set(stages.map((stage) => stage.type))).toEqual(new Set(['tour', 'roundtrip', 'ferry', 'rest']))
     for (const stage of stages) {
