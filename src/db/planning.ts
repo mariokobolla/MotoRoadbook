@@ -1,14 +1,106 @@
-import type { Accommodation, PearlChainPlan, Routepoint, Stage } from '../types/tour'
+import type { Accommodation, ChecklistItem, PearlChainPlan, Routepoint, Stage, Trip } from '../types/tour'
 import { mapsCheckUrl } from '../lib/geo'
 import { optionalHttpUrl, parseIdeaValues, type RoutepointIdea } from '../lib/ideaImport'
 import { addCalendarDays, previewDays } from '../lib/stageCutter'
 import { timeMinutes } from '../lib/sunset'
 import { db, type MotoRoadbookDatabase } from './database'
+import { parseChecklistItem, parseTrip } from '../lib/tourValidation'
+import { canonicalCountryCode, COUNTRY_REFERENCE_SCOPE, countryInfoForTrip } from './countries'
+import { standardChecklist } from './checklistSeed'
+import { parseEmergencyPackage, type EmergencyPackage } from '../lib/emergency'
 
 async function requireTrip(tripId: string, database: MotoRoadbookDatabase) {
   const trip = await database.trips.get(tripId)
   if (!trip) throw new Error('Die Reise wurde nicht gefunden.')
   return trip
+}
+
+export async function saveTrip(trip: Trip, isNew: boolean, database = db) {
+  const checked = parseTrip(trip)
+  if (checked.id === COUNTRY_REFERENCE_SCOPE) throw new Error('Diese Reise-ID ist für Länder-Referenzen reserviert.')
+  checked.name = checked.name.trim(); checked.region = checked.region.trim()
+  checked.countryCodes = [...new Set(checked.countryCodes.map(canonicalCountryCode))]
+  if (checked.countryCodes.some((code) => !/^[A-Z]{1,3}$/.test(code))) throw new Error('Länderkürzel müssen aus 1–3 Buchstaben bestehen.')
+  return database.transaction('rw', [database.trips, database.countryInfos], async () => {
+    const existing = isNew ? undefined : await requireTrip(checked.id, database)
+    const saved: Trip = { ...existing, ...checked }
+    if (existing?.pearlChain) saved.pearlChain = existing.pearlChain
+    else delete saved.pearlChain
+    for (const key of ['emergencyNotes', 'escapeWeatherCache'] as const) {
+      delete saved[key]
+    }
+    if (existing?.emergencyNotes !== undefined) saved.emergencyNotes = existing.emergencyNotes
+    if (existing?.escapeWeatherCache) saved.escapeWeatherCache = existing.escapeWeatherCache
+    if (isNew) await database.trips.add(saved)
+    else await database.trips.put(saved)
+    const current = await database.countryInfos.where('tripId').equals(saved.id).toArray()
+    const references = await database.countryInfos.where('tripId').equals(COUNTRY_REFERENCE_SCOPE).toArray()
+    for (const code of saved.countryCodes) {
+      if (current.some((country) => canonicalCountryCode(country.countryCode) === code)) continue
+      await database.countryInfos.add(countryInfoForTrip(code, saved.id, references.find((country) => canonicalCountryCode(country.countryCode) === code)))
+    }
+    return saved
+  })
+}
+
+export async function deleteTrip(tripId: string, confirmed: boolean, database = db) {
+  if (!confirmed) throw new Error('Das endgültige Löschen der Reise muss ausdrücklich bestätigt werden.')
+  if (tripId === COUNTRY_REFERENCE_SCOPE) throw new Error('Länder-Referenzen dürfen nicht als Reise gelöscht werden.')
+  return database.transaction('rw', database.tables, async () => {
+    await requireTrip(tripId, database)
+    for (const table of [database.stages, database.routepoints, database.accommodations, database.countryInfos, database.checklistItems]) {
+      await table.where('tripId').equals(tripId).delete()
+    }
+    await database.trips.delete(tripId)
+  })
+}
+
+export async function loadStandardChecklist(tripId: string, database = db) {
+  return database.transaction('rw', [database.trips, database.checklistItems], async () => {
+    await requireTrip(tripId, database)
+    const templates = standardChecklist(tripId)
+    const existing = await database.checklistItems.bulkGet(templates.map((item) => item.id))
+    if (existing.some((item) => item && item.tripId !== tripId)) throw new Error('Eine Vorlagen-ID gehört zu einer anderen Reise. Backup-Zuordnungen prüfen.')
+    const missing = templates.filter((_, index) => !existing[index])
+    await database.checklistItems.bulkAdd(missing)
+    return missing.length
+  })
+}
+
+async function requireChecklistItem(tripId: string, id: string, database: MotoRoadbookDatabase) {
+  await requireTrip(tripId, database)
+  const item = await database.checklistItems.get(id)
+  if (!item || item.tripId !== tripId) throw new Error('Der Checklisten-Eintrag fehlt oder gehört nicht zu dieser Reise.')
+  return item
+}
+
+export async function saveChecklistItem(item: ChecklistItem, isNew: boolean, database = db) {
+  const checked = parseChecklistItem(item)
+  return database.transaction('rw', [database.trips, database.checklistItems], async () => {
+    await requireTrip(checked.tripId, database)
+    if (isNew) await database.checklistItems.add(checked)
+    else {
+      const current = await requireChecklistItem(checked.tripId, checked.id, database)
+      checked.checked = current.checked
+      await database.checklistItems.put(checked)
+    }
+    return checked
+  })
+}
+
+export async function setChecklistChecked(tripId: string, id: string, checked: boolean, database = db) {
+  if (typeof checked !== 'boolean') throw new Error('Checklisten-Status muss true oder false sein.')
+  return database.transaction('rw', [database.trips, database.checklistItems], async () => {
+    await requireChecklistItem(tripId, id, database)
+    await database.checklistItems.update(id, { checked })
+  })
+}
+
+export async function deleteChecklistItem(tripId: string, id: string, database = db) {
+  return database.transaction('rw', [database.trips, database.checklistItems], async () => {
+    await requireChecklistItem(tripId, id, database)
+    await database.checklistItems.delete(id)
+  })
 }
 
 async function orderedPoints(tripId: string, ids: string[], database: MotoRoadbookDatabase) {
@@ -27,6 +119,29 @@ export async function importIdeas(tripId: string, ideas: RoutepointIdea[], datab
     const points: Routepoint[] = checked.map((idea) => ({ ...idea, id: crypto.randomUUID(), tripId, links: [], googleMapsUrl: mapsCheckUrl(idea) }))
     await database.routepoints.bulkAdd(points)
     return points
+  })
+}
+
+export async function appendEmergencyPackage(tripId: string, value: EmergencyPackage, confirmed: boolean, database = db) {
+  if (!confirmed) throw new Error('Das Anhängen des ungeprüften Notfallplans muss ausdrücklich bestätigt werden.')
+  const checked = parseEmergencyPackage(value)
+  return database.transaction('rw', [database.trips, database.routepoints, database.stages], async () => {
+    const trip = await requireTrip(tripId, database)
+    const points = await importIdeas(tripId, checked.routepoints, database)
+    const existing = await database.stages.where('tripId').equals(tripId).toArray()
+    const lastNumber = existing.reduce((max, stage) => Math.max(max, stage.dayNumber), 0)
+    const stages: Stage[] = checked.stages.map(({ pointIndexes, ...stage }, index) => ({
+      ...stage, id: crypto.randomUUID(), tripId, dayNumber: lastNumber + index + 1,
+      routepointIds: pointIndexes.map((pointIndex) => points[pointIndex]!.id),
+      notes: `UNGEPRÜFTER Notfall-Vorschlag: Keine bestätigte Befahrbarkeit. Vor Fahrt amtliche Warnungen und Sperrungen prüfen.\n${stage.notes}`,
+    }))
+    if (stages.some((stage) => !Number.isSafeInteger(stage.dayNumber))) throw new Error('Keine freie sichere Etappennummer verfügbar.')
+    await database.stages.bulkAdd(stages)
+    await database.trips.update(tripId, {
+      startDate: stages.reduce((date, stage) => stage.date < date ? stage.date : date, trip.startDate),
+      endDate: stages.reduce((date, stage) => stage.date > date ? stage.date : date, trip.endDate),
+    })
+    return { points, stages }
   })
 }
 
@@ -102,8 +217,14 @@ export async function saveStage(stage: Stage, isNew: boolean, database = db) {
     }
     const saved: Stage = { ...existing, ...stage, title: stage.title.trim() }
     if (!isNew) {
+      if (existing?.weatherCache) saved.weatherCache = existing.weatherCache
+      else delete saved.weatherCache
       if (existing?.polarstepsDraft) saved.polarstepsDraft = existing.polarstepsDraft
       else delete saved.polarstepsDraft
+      if (existing?.importedTrack) {
+        if (stage.estimatedDistanceKm !== existing.importedTrack.distanceKm) throw new Error('Diese Etappe hat eine GPX-Distanz. Dialog neu öffnen oder zuerst die GPX-Spur entfernen, bevor Kilometer manuell geändert werden.')
+        saved.importedTrack = existing.importedTrack
+      } else delete saved.importedTrack
     }
     if (saved.polarstepsDraft) saved.polarstepsDraft = { ...saved.polarstepsDraft, selectedPointIds: saved.polarstepsDraft.selectedPointIds.filter((id) => saved.routepointIds.includes(id)) }
     if (isNew) await database.stages.add(saved)

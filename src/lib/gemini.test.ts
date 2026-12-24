@@ -1,9 +1,46 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { generateGeminiIdeas, generateGeminiStory } from './gemini'
+import { generateGeminiCover, generateGeminiEmergency, generateGeminiIdeas, generateGeminiStory } from './gemini'
+import { emergencyPackageFixture } from '../test/weatherFixtures'
 
 afterEach(() => vi.unstubAllGlobals())
 
 describe('optional Gemini generation', () => {
+  it('validates emergency packages from the shared transport and never imports model output', async () => {
+    const fixture = emergencyPackageFixture()
+    const fetch = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(fixture) }] } }] })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: '{"format":"motoroadbook"}' }] } }] })))
+    vi.stubGlobal('fetch', fetch)
+    expect(await generateGeminiEmergency('Nur dieser Notfall-Prompt', 'test-placeholder')).toEqual(fixture)
+    const body = JSON.parse(fetch.mock.calls[0]![1].body)
+    expect(body.contents[0].parts[0].text).toBe('Nur dieser Notfall-Prompt')
+    expect(body.generationConfig.responseSchema.properties.stages.type).toBe('ARRAY')
+    await expect(generateGeminiEmergency('Test', 'test-placeholder')).rejects.toThrow(/Notfallpaket/)
+  })
+  it('requests a 1K Nano Banana image in the selected ratio and decodes inline image bytes', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      candidates: [{ finishReason: 'STOP', content: { parts: [{ inlineData: { mimeType: 'image/png', data: btoa('image-bytes') } }] } }],
+    })))
+    vi.stubGlobal('fetch', fetchMock)
+    const blob = await generateGeminiCover('Nur dieser Bild-Prompt', 'test-placeholder', '16:9')
+    expect(blob.type).toBe('image/png')
+    expect(await blob.text()).toBe('image-bytes')
+    const [url, options] = fetchMock.mock.calls[0]!
+    expect(url).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-nano-banana-2.1:generateContent')
+    expect(options.headers['x-goog-api-key']).toBe('test-placeholder')
+    expect(JSON.parse(options.body)).toEqual({
+      contents: [{ role: 'user', parts: [{ text: 'Nur dieser Bild-Prompt' }] }],
+      generationConfig: { responseModalities: ['IMAGE'], imageConfig: { aspectRatio: '16:9', imageSize: '1K' } },
+    })
+  })
+  it('rejects missing image output and surfaces unavailable model and billing errors without retrying paid calls', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: 'Kein Bild' }] } }] })))
+      .mockResolvedValueOnce(new Response('', { status: 404 })).mockResolvedValueOnce(new Response('', { status: 403 }))
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(generateGeminiCover('Bild', 'placeholder', '1:1')).rejects.toThrow(/kein Bild/)
+    await expect(generateGeminiCover('Bild', 'placeholder', '1:1')).rejects.toThrow(/Modell/)
+    await expect(generateGeminiCover('Bild', 'placeholder', '1:1')).rejects.toThrow(/Billing/)
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+  })
   it('sends only an explicit request and validates the structured title/text response', async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
       candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify({ title: 'Kurven und Kaffee', text: 'Ein kurzer Testartikel.' }) }] } }],

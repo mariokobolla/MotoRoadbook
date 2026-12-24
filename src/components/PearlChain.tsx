@@ -3,10 +3,11 @@ import { ArrowDown, ArrowUp, Check, Save, Scissors, WandSparkles } from 'lucide-
 import type { PearlChainPlan, Routepoint, Stage, StageCuttingOptions, Trip } from '../types/tour'
 import { estimatedRoadKm, mapsCheckUrl, nearestNeighbor, validCoordinates } from '../lib/geo'
 import { addCalendarDays, automaticCuts, previewDays } from '../lib/stageCutter'
-import { formatDate, formatMinutes } from '../lib/format'
+import { formatDate, formatKm as km, formatMinutes } from '../lib/format'
 import { formatArrivalTime } from '../lib/sunset'
 import { adoptPearlChain, savePearlChain } from '../db/planning'
 import { ConfirmDialog } from './Dialog'
+import type { GuardianPosition } from '../lib/tourGuardian'
 
 const RouteMap = lazy(() => import('./RouteMap'))
 
@@ -14,9 +15,8 @@ const defaultOptions: StageCuttingOptions = {
   mode: 'distance', maxKm: 200, maxDrivingMinutes: 240, averageSpeedKmh: 45,
   departureTime: '09:00', sunsetTime: '18:43', sunsetBufferMinutes: 30,
 }
-const km = (distance: number) => distance.toLocaleString('de-DE', { maximumFractionDigits: 1 })
 
-export function PearlChain({ trip, points, stages, onPlan }: { trip: Trip; points: Routepoint[]; stages: Stage[]; onPlan: (id?: string) => void }) {
+export function PearlChain({ trip, points, stages, onPlan, gpsPosition }: { trip: Trip; points: Routepoint[]; stages: Stage[]; onPlan: (id?: string) => void; gpsPosition?: GuardianPosition }) {
   const [plan, setPlan] = useState<PearlChainPlan>(() => trip.pearlChain ?? {
     pointIds: points.map((point) => point.id), cutAfterPointIds: [], options: { ...defaultOptions },
   })
@@ -116,7 +116,7 @@ export function PearlChain({ trip, points, stages, onPlan }: { trip: Trip; point
         update(next, 'Alle Ziele ausgewählt. Start, Ziel und Schnitte bitte neu planen.')
       }}>Alle Ziele auswählen</button><button className="button secondary small" onClick={() => changeOrder([])}>Auswahl leeren</button></div><div className="pearl-checkboxes">{points.map((point) => <label key={point.id}><input type="checkbox" checked={plan.pointIds.includes(point.id)} onChange={() => togglePoint(point.id)} />{point.name}</label>)}</div></details>
       <div className="pearl-layout">
-        <div className="pearl-map"><Suspense fallback={<p className="page-hint" role="status">Karte wird geöffnet …</p>}><RouteMap points={ordered} /></Suspense></div>
+        <div className="pearl-map"><Suspense fallback={<p className="page-hint" role="status">Karte wird geöffnet …</p>}><RouteMap points={ordered} {...(gpsPosition ? { gpsPosition } : {})} /></Suspense></div>
         <section className="panel pearl-list-panel" aria-label="Sortierbare Perlenkette"><div className="section-title"><h2>Deine Perlenkette</h2><span className="badge">{km(totalKm)} km geschätzt</span></div>
           <div className="story-input-grid">
             <label className="story-field">Startpunkt<select disabled={!ordered.length} value={startId} onChange={(event) => endpoint(event.target.value, 'startPointId')}>{!ordered.length && <option value="">Zuerst Ziele auswählen</option>}{ordered.map((point) => <option key={point.id} value={point.id} disabled={point.id === plan.endPointId}>{point.name}</option>)}</select></label>

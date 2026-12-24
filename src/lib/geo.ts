@@ -25,6 +25,17 @@ export function estimatedRoadKm(from: Coordinates, to: Coordinates) {
   return haversineKm(from, to) * ROAD_DISTANCE_FACTOR
 }
 
+export function trackDistanceKm(segments: readonly (readonly Coordinates[])[]) {
+  let distance = 0
+  for (const segment of segments) {
+    for (let index = 0; index < segment.length; index++) {
+      if (!validCoordinates(segment[index]!)) throw new Error('Die Spur enthält ungültige GPS-Koordinaten.')
+      if (index) distance += haversineKm(segment[index - 1]!, segment[index]!)
+    }
+  }
+  return distance
+}
+
 export function assertUniquePoints(points: Routepoint[]) {
   if (new Set(points.map((point) => point.id)).size !== points.length) throw new Error('Jedes Ziel darf in der Perlenkette nur einmal vorkommen.')
   if (points.some((point) => !validCoordinates(point))) throw new Error('Die Perlenkette enthält ungültige GPS-Koordinaten.')

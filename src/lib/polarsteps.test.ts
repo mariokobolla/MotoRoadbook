@@ -12,6 +12,21 @@ const draft: PolarstepsDraft = {
 }
 
 describe('Polarsteps prompt builder', () => {
+  it('uses the saved traveler greeting, sign-off and exact bikes without dropping trailing greeting whitespace', () => {
+    const profile = { greeting: 'Servus zusammen, ', farewell: 'Bis morgen, das Testteam', ridersAndBikes: 'Fahrerin: Test-Bike mit silbernen Koffern' }
+    const prompt = buildPolarstepsPrompt(seedStages[0]!, seedRoutepoints, draft, [], profile)
+    expect(prompt).toContain(JSON.stringify(profile.greeting))
+    expect(prompt).toContain(JSON.stringify(profile.farewell))
+    expect(prompt).toContain(profile.ridersAndBikes)
+    expect(prompt).not.toContain('Honda CRF1100')
+    const withoutSalutations = buildPolarstepsPrompt(seedStages[0]!, [], draft, [], { ...profile, greeting: '', farewell: '' })
+    expect(withoutSalutations).toContain('Keine Begrüßung verwenden')
+    expect(withoutSalutations).toContain('Keine Verabschiedung verwenden')
+    const defaults = buildPolarstepsPrompt(seedStages[0]!, [], draft)
+    expect(defaults).toContain('"Hallo Freunde, "')
+    expect(defaults).toContain('Viele Grüße, Sandy & Mario')
+    expect(defaults).toContain('Honda NC750X schwarz DCT BJ 2024 mit SW-Motech DUSC')
+  })
   it('keeps stage order, includes selected GPS/background and excludes off-stage points and private bookings', () => {
     const prompt = buildPolarstepsPrompt(seedStages[0]!, seedRoutepoints, draft,
       seedAccommodations.map((stay) => ({ ...stay, bookingNumber: 'PRIVATE-BOOKING-123' })))

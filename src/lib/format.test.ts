@@ -1,8 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { seedStages, seedRoutepoints } from '../db/seed'
-import { drivingMinutes, formatDate, formatMinutes, stagePoints } from './format'
+import { drivingMinutes, formatDate, formatKm, formatMinutes, stagePoints } from './format'
 
 describe('stage planning', () => {
+  it('formats all kilometers in German with at most one decimal without changing the source precision', () => {
+    expect([267.490149, 402.449, 200, 0, 1234.56, 999.96].map(formatKm)).toEqual(['267,5', '402,4', '200', '0', '1.234,6', '1.000'])
+    expect(() => formatKm(NaN)).toThrow(/Kilometer/)
+    expect(() => formatKm(-1)).toThrow(/Kilometer/)
+  })
   it('retains the planned point order rather than the database order', () => {
     expect(stagePoints(seedStages[0]!, seedRoutepoints).map((point) => point.id))
       .toEqual(['point-blagaj', 'point-stari-most'])

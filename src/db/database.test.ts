@@ -50,7 +50,8 @@ describe('offline database', () => {
     await database.routepoints.update('point-sedlo', { description: 'Mein Lieblingspass' })
     const backup = JSON.parse(JSON.stringify(await createBackup(database)))
     expect(backup.format).toBe('motoroadbook')
-    expect(backup.schemaVersion).toBe(2)
+    expect(backup.schemaVersion).toBe(4)
+    expect(backup.data.checklistItems).toEqual([])
     expect(backup.data.trips).toHaveLength(1)
     expect(backup.data.stages).toHaveLength(7)
     expect(backup.data.countryInfos).toHaveLength(3 + referenceCountries.length)
@@ -99,5 +100,64 @@ describe('offline database', () => {
     upgraded.close()
     await upgraded.open()
     expect(await upgraded.countryInfos.count()).toBe(2 + referenceCountries.length)
+  })
+
+  it('upgrades V2 to V4 without changing trips, pearl chains, bookings or story drafts', async () => {
+    const name = `test-${crypto.randomUUID()}`
+    const legacy = new Dexie(name)
+    legacy.version(2).stores({
+      trips: 'id, startDate, region', countryInfos: 'id, tripId, [tripId+countryCode]',
+      stages: 'id, tripId, [tripId+dayNumber], date', accommodations: 'id, tripId, status', routepoints: 'id, tripId, category',
+    })
+    await legacy.open()
+    const trip = { ...seedTrip, pearlChain: {
+      pointIds: seedRoutepoints.map((point) => point.id), cutAfterPointIds: [],
+      options: { mode: 'distance', maxKm: 200, maxDrivingMinutes: 240, averageSpeedKmh: 45, departureTime: '09:00', sunsetTime: '18:43', sunsetBufferMinutes: 30 },
+    } }
+    const stage = { ...seedStages[0]!, polarstepsDraft: { selectedPointIds: [], anecdotes: 'Erhalten', tone: 'adventure', generatedText: 'Meine Geschichte' } }
+    const stay = { ...seedAccommodations[0]!, bookingNumber: 'Behalten-123', status: 'paid' }
+    await legacy.table('trips').add(trip)
+    await legacy.table('stages').add(stage)
+    await legacy.table('accommodations').add(stay)
+    await legacy.table('routepoints').bulkAdd(seedRoutepoints)
+    legacy.close()
+    const upgraded = new MotoRoadbookDatabase(name)
+    databases.push(upgraded)
+    await upgraded.open()
+    expect(upgraded.verno).toBe(4)
+    expect(await upgraded.trips.toArray()).toEqual([trip])
+    expect(await upgraded.stages.toArray()).toEqual([stage])
+    expect(await upgraded.accommodations.toArray()).toEqual([stay])
+    expect(await upgraded.routepoints.toArray()).toEqual([...seedRoutepoints].sort((a, b) => a.id.localeCompare(b.id)))
+    expect(await upgraded.countryInfos.where('tripId').equals(COUNTRY_REFERENCE_SCOPE).count()).toBe(referenceCountries.length)
+    expect(await upgraded.checklistItems.count()).toBe(0)
+  })
+
+  it('migrates V3 with a new empty checklist table, preserving own credit-card notes and existing reference edits', async () => {
+    const name = `test-${crypto.randomUUID()}`
+    const legacy = new Dexie(name)
+    legacy.version(3).stores({
+      trips: 'id, startDate, region', countryInfos: 'id, tripId, [tripId+countryCode]',
+      stages: 'id, tripId, [tripId+dayNumber], date', accommodations: 'id, tripId, status', routepoints: 'id, tripId, category',
+    })
+    await legacy.open()
+    await legacy.table('trips').add(seedTrip)
+    const reference = { ...referenceCountries[0]!, notes: 'Eigene Referenznotiz', creditCardAndCash: 'Meine Bankfreigabe bleibt' }
+    await legacy.table('countryInfos').bulkAdd([reference, {
+      ...referenceCountries[1]!, id: 'my-country', tripId: seedTrip.id, creditCardAndCash: undefined, notes: 'Eigene Ländernotiz',
+    }])
+    await legacy.table('stages').bulkAdd(seedStages)
+    legacy.close()
+    const database = new MotoRoadbookDatabase(name)
+    databases.push(database)
+    await database.open()
+    expect(await database.trips.get(seedTrip.id)).toEqual(seedTrip)
+    expect(await database.stages.count()).toBe(seedStages.length)
+    expect(await database.checklistItems.count()).toBe(0)
+    expect(await database.countryInfos.get(reference.id)).toEqual(reference)
+    expect(await database.countryInfos.get('my-country')).toMatchObject({ notes: 'Eigene Ländernotiz', creditCardAndCash: expect.stringContaining('Geo-Blocking') })
+    expect(await database.countryInfos.where('tripId').equals(COUNTRY_REFERENCE_SCOPE).count()).toBe(referenceCountries.length)
+    database.close(); await database.open()
+    expect(await database.countryInfos.count()).toBe(referenceCountries.length + 1)
   })
 })

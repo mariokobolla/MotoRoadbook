@@ -70,14 +70,15 @@ export function parseIdeaValues(value: unknown): RoutepointIdea[] {
   })
 }
 
-export function parseIdeaJson(input: string) {
+export function parseJsonInput(input: string): unknown {
   const text = input.trim().replace(/^\uFEFF/, '')
   let value: unknown
   try { value = JSON.parse(text) } catch {
     const blocks = [...text.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)]
-    if (blocks.length > 1) throw new Error('Bitte nur ein JSON-Array bzw. einen Markdown-Codeblock einfügen.')
-    if (blocks.length !== 1) throw new Error('Ungültiges JSON. Erwartet wird ein Array […], ohne Kommentare oder abschließende Kommas. Markdown-Codeblöcke sind erlaubt.')
-    try { value = JSON.parse(blocks[0]![1]!.trim()) } catch { throw new Error('Der Markdown-Codeblock enthält kein gültiges JSON-Array. Kommentare und abschließende Kommas entfernen.') }
+    if (blocks.length > 1) throw new Error('Bitte nur ein JSON-Dokument bzw. einen Markdown-Codeblock einfügen.')
+    if (blocks.length !== 1) throw new Error('Ungültiges JSON. Kommentare oder abschließende Kommas entfernen. Ein Markdown-Codeblock ist erlaubt.')
+    try { value = JSON.parse(blocks[0]![1]!.trim()) } catch { throw new Error('Der Markdown-Codeblock enthält kein gültiges JSON. Kommentare und abschließende Kommas entfernen.') }
   }
-  return parseIdeaValues(value)
+  return value
 }
+export function parseIdeaJson(input: string) { return parseIdeaValues(parseJsonInput(input)) }

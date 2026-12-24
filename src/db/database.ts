@@ -1,7 +1,7 @@
 import Dexie, { type EntityTable } from 'dexie'
-import type { Accommodation, CountryInfo, Routepoint, Stage, Trip } from '../types/tour'
+import type { Accommodation, ChecklistItem, CountryInfo, Routepoint, Stage, Trip } from '../types/tour'
 import { seedAccommodations, seedCountries, seedRoutepoints, seedStages, seedTrip } from './seed'
-import { countryReference, referenceCountries } from './countries'
+import { canonicalCountryCode, COUNTRY_REFERENCE_SCOPE, countryReference, creditCardPlanningNote, referenceCountries } from './countries'
 
 export class MotoRoadbookDatabase extends Dexie {
   trips!: EntityTable<Trip, 'id'>
@@ -9,6 +9,7 @@ export class MotoRoadbookDatabase extends Dexie {
   stages!: EntityTable<Stage, 'id'>
   accommodations!: EntityTable<Accommodation, 'id'>
   routepoints!: EntityTable<Routepoint, 'id'>
+  checklistItems!: EntityTable<ChecklistItem, 'id'>
 
   constructor(name = 'MotoRoadbook') {
     super(name)
@@ -38,6 +39,17 @@ export class MotoRoadbookDatabase extends Dexie {
       })
     })
 
+    this.version(3).stores({})
+    this.version(4).stores({ checklistItems: 'id, tripId, [tripId+phase], [tripId+group], [tripId+context]' }).upgrade(async (transaction) => {
+      const countries = transaction.table<CountryInfo>('countryInfos')
+      await countries.toCollection().modify((country) => { country.creditCardAndCash ??= creditCardPlanningNote })
+      const existing = await countries.where('tripId').equals(COUNTRY_REFERENCE_SCOPE).toArray()
+      const codes = new Set(existing.map((country) => canonicalCountryCode(country.countryCode)))
+      for (const reference of referenceCountries.filter((country) => !codes.has(country.countryCode))) {
+        await countries.add({ ...reference, id: await countries.get(reference.id) ? crypto.randomUUID() : reference.id })
+      }
+    })
+
     // populate runs only on database creation, within Dexie's creation transaction.
     this.on('populate', async () => {
       await this.trips.add(seedTrip)
@@ -62,6 +74,7 @@ export async function createBackup(database: MotoRoadbookDatabase = db) {
       stages: await database.stages.toArray(),
       accommodations: await database.accommodations.toArray(),
       routepoints: await database.routepoints.toArray(),
+      checklistItems: await database.checklistItems.toArray(),
     },
   }))
 }

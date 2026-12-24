@@ -1,19 +1,28 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { useRegisterSW } from 'virtual:pwa-register/react'
 import {
-  ArrowDownToLine, ArrowUpRight, BookOpen, Check, ChevronDown, Compass,
-  Globe2, HardDrive, MapPin, Moon, Mountain, Route, Scissors, Sparkles, Sun, Wifi, WifiOff, X,
+  ArrowDownToLine, ArrowUpRight, BookOpen, Check, ChevronDown, ClipboardCheck, Compass,
+  Globe2, HardDrive, LifeBuoy, MapPin, Moon, Mountain, Route, Scissors, Sparkles, Sun, Wifi, WifiOff, X,
   type LucideIcon,
 } from 'lucide-react'
 import { db } from './db/database'
 import { BackupView, CountryInfos, Overview, RoutepointPool, StagePlanner } from './components/TravelViews'
-import { PolarstepsStory } from './components/PolarstepsStory'
-import { COUNTRY_REFERENCE_SCOPE } from './db/countries'
+import { canonicalCountryCode, completeCountryCatalog, COUNTRY_REFERENCE_SCOPE } from './db/countries'
 import { useOnlineStatus } from './hooks/useOnlineStatus'
-import { PearlChain } from './components/PearlChain'
+import { RoadbookPrint } from './components/RoadbookPrint'
+import { AccessibilitySettings } from './components/AccessibilitySettings'
+import { useTourGuardian } from './hooks/useTourGuardian'
+import type { Routepoint, Stage } from './types/tour'
 
-type View = 'overview' | 'stages' | 'points' | 'chain' | 'countries' | 'story' | 'backup'
+const TourGuardianBanner = lazy(() => import('./components/TourGuardianBanner'))
+const PearlChain = lazy(() => import('./components/PearlChain').then((module) => ({ default: module.PearlChain })))
+const TripManager = lazy(() => import('./components/TripManager'))
+const ChecklistView = lazy(() => import('./components/ChecklistView'))
+const PolarstepsStory = lazy(() => import('./components/PolarstepsStory').then((module) => ({ default: module.PolarstepsStory })))
+const EmergencyKit = lazy(() => import('./components/EmergencyKit'))
+
+type View = 'overview' | 'stages' | 'points' | 'chain' | 'countries' | 'story' | 'checklist' | 'emergency' | 'backup'
 const navigation: { id: View; label: string; mobile: string; icon: LucideIcon; title: string; subtitle: string }[] = [
   { id: 'overview', label: 'Reise-Übersicht', mobile: 'Reise', icon: Compass, title: 'Dein nächstes Abenteuer.', subtitle: 'Alles an einem Ort. Und überall dabei.' },
   { id: 'stages', label: 'Etappen-Planer', mobile: 'Etappen', icon: Route, title: 'Der Weg ist das Erlebnis.', subtitle: 'Deine Tagesetappen, Stopps und kleinen Umwege.' },
@@ -21,13 +30,19 @@ const navigation: { id: View; label: string; mobile: string; icon: LucideIcon; t
   { id: 'chain', label: 'Perlenkette', mobile: 'Perlenkette', icon: Scissors, title: 'Deine Ziele. Dein roter Faden.', subtitle: 'Geografisch ordnen, in Tage schneiden und als Etappen übernehmen.' },
   { id: 'countries', label: 'Länder- & Reiseinfos', mobile: 'Länder', icon: Globe2, title: 'Gut vorbereitet losfahren.', subtitle: 'Was du jenseits der nächsten Grenze wissen solltest.' },
   { id: 'story', label: 'Polarsteps-Story', mobile: 'Story', icon: Sparkles, title: 'Kurven werden Geschichten.', subtitle: 'Dein Magazintext. Dein Fotobuch. Deine Erinnerungen.' },
+  { id: 'checklist', label: 'Packliste & Check', mobile: 'Packliste', icon: ClipboardCheck, title: 'Mit gutem Gefühl losfahren.', subtitle: 'Wochen vorher. Tage vorher. Und am Abreisetag.' },
+  { id: 'emergency', label: 'Notfall-Koffer', mobile: 'Notfall', icon: LifeBuoy, title: 'Ruhe bewahren. Gut vorbereitet.', subtitle: 'Wetter vergleichen, Umplanung prüfen, wichtige Informationen griffbereit.' },
   { id: 'backup', label: 'Export / Backup', mobile: 'Backup', icon: ArrowDownToLine, title: 'Dein Roadbook. Deine Daten.', subtitle: 'Ein gutes Gefühl – auch wenn das Netz aufhört.' },
 ]
 
 export default function App() {
   const [view, setView] = useState<View>('overview')
+  const [printing, setPrinting] = useState(false)
   const [tripId, setTripId] = useState('')
   const [selectedStageId, setSelectedStageId] = useState('')
+  const [jumpTarget, setJumpTarget] = useState<{ pointId: string; view: View } | null>(null)
+  const [poolJump, setPoolJump] = useState(0)
+  const guardian = useTourGuardian()
   const [dark, setDark] = useState(() => window.matchMedia('(prefers-color-scheme: dark)').matches)
   const online = useOnlineStatus()
   const [swError, setSwError] = useState('')
@@ -41,17 +56,23 @@ export default function App() {
     },
   })
   const data = useLiveQuery(async () => db.transaction('r', db.tables, async () => {
-    const trips = await db.trips.orderBy('startDate').toArray()
+    const [trips, savedReferences] = await Promise.all([
+      db.trips.orderBy('startDate').toArray(),
+      db.countryInfos.where('tripId').equals(COUNTRY_REFERENCE_SCOPE).toArray(),
+    ])
+    const references = completeCountryCatalog(savedReferences)
     const trip = trips.find((item) => item.id === tripId) ?? trips[0]
-    if (!trip) return { trips, trip, stages: [], points: [], countries: [], references: [], accommodations: [] }
-    const [stages, points, countries, accommodations, references] = await Promise.all([
+    if (!trip) return { trips, trip, stages: [], points: [], countries: [], references, accommodations: [], checklistItems: [] }
+    const [stages, points, countryRows, accommodations, checklistItems] = await Promise.all([
       db.stages.where('tripId').equals(trip.id).sortBy('dayNumber'),
       db.routepoints.where('tripId').equals(trip.id).toArray(),
       db.countryInfos.where('tripId').equals(trip.id).toArray(),
       db.accommodations.where('tripId').equals(trip.id).toArray(),
-      db.countryInfos.where('tripId').equals(COUNTRY_REFERENCE_SCOPE).toArray(),
+      db.checklistItems.where('tripId').equals(trip.id).toArray(),
     ])
-    return { trips, trip, stages, points, countries, accommodations, references }
+    const selectedCodes = new Set(trip.countryCodes.map(canonicalCountryCode))
+    const countries = countryRows.filter((country) => selectedCodes.has(canonicalCountryCode(country.countryCode)))
+    return { trips, trip, stages, points, countries, accommodations, references, checklistItems }
   }), [tripId])
 
   useEffect(() => {
@@ -59,7 +80,14 @@ export default function App() {
   }, [dark])
   const active = navigation.find((item) => item.id === view)!
   useEffect(() => { document.title = `${active.label} · MotoRoadbook` }, [active.label])
+  useEffect(() => {
+    if (!jumpTarget || jumpTarget.view !== view) return
+    const target = document.getElementById(`routepoint-${jumpTarget.pointId}`)
+    target?.focus({ preventScroll: true })
+    target?.scrollIntoView({ block: 'center', behavior: 'instant' })
+  }, [jumpTarget, view])
   function navigate(next: View) {
+    setJumpTarget(null)
     setView(next)
     window.scrollTo({ top: 0, behavior: 'instant' })
   }
@@ -67,9 +95,15 @@ export default function App() {
     if (id) setSelectedStageId(id)
     navigate('stages')
   }
+  function jumpToPosition(stage: Stage | undefined, point: Routepoint | undefined) {
+    if (stage) openPlan(stage.id)
+    else { setPoolJump((current) => current + 1); navigate('points') }
+    if (point) setJumpTarget({ pointId: point.id, view: stage ? 'stages' : 'points' })
+  }
   if (!data) return <div className="startup"><Mountain size={38} /><h1>Dein Roadbook wird geöffnet …</h1><p>Die Reise liegt direkt auf deinem Gerät.</p></div>
-  const { trips, trip, stages, points, countries, accommodations, references } = data
+  const { trips, trip, stages, points, countries, accommodations, references, checklistItems } = data
   const statusText = !online ? 'Offline unterwegs' : offlineReady ? 'Offline bereit' : 'Lokal gespeichert'
+  if (printing && trip) return <RoadbookPrint trip={trip} stages={stages} points={points} accommodations={accommodations} countries={countries} references={references} onBack={() => setPrinting(false)} />
 
   return (
     <div className="app-layout">
@@ -85,19 +119,22 @@ export default function App() {
       <div className="workspace">
         <header className="topbar">
           <div className="breadcrumb"><BookOpen size={16} aria-hidden="true" /><span>Meine Reisen</span><span className="breadcrumb-slash">/</span><strong>{trip?.region ?? 'MotoRoadbook'}</strong></div>
-          <div className="topbar-right"><span className={`connection-status ${!online ? 'offline' : ''}`}>{online ? <Wifi size={15} aria-hidden="true" /> : <WifiOff size={15} aria-hidden="true" />}{statusText}</span><span className="topbar-divider" /><span className="private-label"><span />Nur für dich</span><button className="icon-button mobile-theme" onClick={() => setDark(!dark)} aria-label={dark ? 'Helles Design aktivieren' : 'Dunkles Design aktivieren'}>{dark ? <Sun size={18} /> : <Moon size={18} />}</button></div>
+          <div className="topbar-right"><AccessibilitySettings /><button className="button secondary guardian-toggle" aria-label="Tour-Wächter (GPS)" aria-pressed={guardian.active} onClick={guardian.toggle}><MapPin size={17} aria-hidden="true" />Tour-Wächter (GPS)<span aria-hidden="true">{guardian.active ? 'Ein' : 'Aus'}</span></button><span className={`connection-status ${!online ? 'offline' : ''}`}>{online ? <Wifi size={15} aria-hidden="true" /> : <WifiOff size={15} aria-hidden="true" />}{statusText}</span><span className="topbar-divider" /><span className="private-label"><span />Nur für dich</span><button className="icon-button mobile-theme" onClick={() => setDark(!dark)} aria-label={dark ? 'Helles Design aktivieren' : 'Dunkles Design aktivieren'}>{dark ? <Sun size={18} /> : <Moon size={18} />}</button></div>
         </header>
         <main id="main" className="main-content">
-          <div className="page-heading"><div><span className="eyebrow">DEIN PERSÖNLICHES MOTO ROADBOOK</span><h1>{active.title}</h1><p>{active.subtitle}</p></div>{trips.length > 0 && <label className="trip-picker"><span className="sr-only">Aktive Reise</span><Mountain size={17} aria-hidden="true" /><select value={trip?.id ?? ''} onChange={(event) => { setTripId(event.target.value); setSelectedStageId('') }}>{trips.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}</select><ChevronDown size={14} aria-hidden="true" /></label>}</div>
+          <div className="page-heading"><div><span className="eyebrow">DEIN PERSÖNLICHES MOTO ROADBOOK</span><h1>{active.title}</h1><p>{active.subtitle}</p></div><div className="trip-controls">{trips.length > 0 && <label className="trip-picker"><span className="sr-only">Aktive Reise</span><Mountain size={17} aria-hidden="true" /><select value={trip?.id ?? ''} onChange={(event) => { setTripId(event.target.value); setSelectedStageId(''); setJumpTarget(null) }}>{trips.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}</select><ChevronDown size={14} aria-hidden="true" /></label>}<Suspense fallback={<p className="page-hint" role="status">Reiseverwaltung wird geöffnet …</p>}><TripManager key={trip?.id ?? 'empty'} {...(trip ? { trip } : {})} catalog={references} onSaved={(saved) => { setTripId(saved.id); setSelectedStageId(''); navigate('overview') }} onDeleted={() => { setTripId(''); setSelectedStageId(''); navigate('overview') }} /></Suspense></div></div>
           {swError && <div className="notice error" role="alert">{swError}</div>}
           {(offlineReady || needRefresh) && <div className="pwa-banner" role="status"><span><Check size={17} aria-hidden="true" />{needRefresh ? 'Eine neue App-Version ist verfügbar.' : 'Bereit für Funklöcher. Deine App ist jetzt offline verfügbar.'}</span>{needRefresh && <button className="text-button" onClick={() => { void updateServiceWorker(true).catch((error: unknown) => setSwError(`Update fehlgeschlagen: ${String(error)}`)) }}>Jetzt aktualisieren<ArrowUpRight size={15} aria-hidden="true" /></button>}<button className="icon-button" aria-label="Hinweis schließen" onClick={() => { setOfflineReady(false); setNeedRefresh(false) }}><X size={16} /></button></div>}
+          {(guardian.active || guardian.error) && <Suspense fallback={<p className="page-hint" role="status">Tour-Wächter wird geöffnet …</p>}><TourGuardianBanner {...guardian} stages={stages} points={points} accommodations={accommodations} countries={[...countries, ...references]} onJump={jumpToPosition} onStop={guardian.toggle} /></Suspense>}
           {view === 'backup' ? <BackupView /> : !trip ? <div className="panel empty-state"><Mountain size={32} /><h2>Noch keine Reise vorhanden</h2><p>In dieser Datenbank gibt es aktuell keine gespeicherten Reisen.</p></div> : <>
-            {view === 'overview' && <Overview trip={trip} stages={stages} points={points} countries={countries} onPlan={openPlan} />}
-            {view === 'stages' && <StagePlanner key={trip.id} trip={trip} stages={stages} points={points} accommodations={accommodations} selectedId={selectedStageId} onSelect={setSelectedStageId} onStory={(id) => { setSelectedStageId(id); navigate('story') }} />}
-            {view === 'points' && <RoutepointPool key={trip.id} tripId={trip.id} points={points} stages={stages} />}
-            {view === 'chain' && <PearlChain key={trip.id} trip={trip} points={points} stages={stages} onPlan={openPlan} />}
+            {view === 'overview' && <Overview trip={trip} stages={stages} points={points} countries={countries} onPlan={openPlan} onPrint={() => { setPrinting(true); window.scrollTo(0, 0) }} />}
+            {view === 'stages' && <StagePlanner key={trip.id} trip={trip} stages={stages} points={points} accommodations={accommodations} selectedId={selectedStageId} onSelect={setSelectedStageId} onPrint={() => { setPrinting(true); window.scrollTo(0, 0) }} onStory={(id) => { setSelectedStageId(id); navigate('story') }} {...(guardian.position ? { gpsPosition: guardian.position } : {})} />}
+            {view === 'points' && <RoutepointPool key={`${trip.id}-${poolJump}`} tripId={trip.id} tripName={trip.name} points={points} stages={stages} />}
+            {view === 'chain' && <Suspense fallback={<p className="page-hint" role="status">Perlenkette wird geöffnet …</p>}><PearlChain key={trip.id} trip={trip} points={points} stages={stages} onPlan={openPlan} {...(guardian.position ? { gpsPosition: guardian.position } : {})} /></Suspense>}
             {view === 'countries' && <CountryInfos countries={countries} references={references} />}
-            {view === 'story' && <PolarstepsStory stages={stages} points={points} accommodations={accommodations} selectedId={selectedStageId} onSelect={setSelectedStageId} online={online} />}
+            {view === 'story' && <Suspense fallback={<p className="page-hint" role="status">Polarsteps-Story wird geöffnet …</p>}><PolarstepsStory trip={trip} stages={stages} points={points} accommodations={accommodations} selectedId={selectedStageId} onSelect={setSelectedStageId} online={online} /></Suspense>}
+            {view === 'checklist' && <Suspense fallback={<p className="page-hint" role="status">Packliste wird geöffnet …</p>}><ChecklistView key={trip.id} tripId={trip.id} items={checklistItems} /></Suspense>}
+            {view === 'emergency' && <Suspense fallback={<p className="page-hint" role="status">Notfall-Koffer wird geöffnet …</p>}><EmergencyKit key={trip.id} trip={trip} stages={stages} points={points} accommodations={accommodations} countries={countries} selectedId={selectedStageId} onSelect={setSelectedStageId} online={online} {...(guardian.position ? { gpsPosition: guardian.position } : {})} /></Suspense>}
           </>}
           <footer className="main-footer"><span><Mountain size={14} aria-hidden="true" />Mit Vorfreude geplant. Für unterwegs gemacht.</span><span>Dein Weg beginnt hier.</span></footer>
         </main>

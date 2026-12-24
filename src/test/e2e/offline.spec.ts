@@ -56,7 +56,7 @@ test('opens, edits, searches and exports the roadbook after an offline restart',
 
   await nav.getByRole('button', { name: 'Länder', exact: true }).click()
   await expect(page.getByRole('link', { name: 'Auswärtiges Amt', exact: true })).toHaveCount(3)
-  await page.getByText('Länder-Referenz · Balkan, Transit & Baltikum', { exact: false }).click()
+  await page.getByText('Länder-Referenz · Europa, Mittelmeer & Kaukasus', { exact: false }).click()
   await expect(page.getByRole('heading', { name: 'EST Estland', exact: true })).toBeVisible()
 
   await nav.getByRole('button', { name: 'Backup', exact: true }).click()
@@ -74,7 +74,7 @@ test('opens, edits, searches and exports the roadbook after an offline restart',
   expect(backup.data.stages).toHaveLength(7)
   expect(backup.data.routepoints).toHaveLength(9)
   expect(backup.data.accommodations).toHaveLength(6)
-  expect(backup.schemaVersion).toBe(2)
+  expect(backup.schemaVersion).toBe(4)
   expect(backup.data.countryInfos).toHaveLength(3 + referenceCountries.length)
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 })

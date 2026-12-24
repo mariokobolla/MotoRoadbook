@@ -1,8 +1,16 @@
+import type { EscapeWeatherCache, StageWeatherCache } from '../lib/weather'
+
 /** Local calendar date (YYYY-MM-DD), without UTC conversion. */
 export type LocalDate = string
 /** Local time at the location (HH:mm). */
 export type LocalTime = string
 export type Id = string
+
+export interface TravelerProfile {
+  greeting: string
+  farewell: string
+  ridersAndBikes: string
+}
 
 export interface Trip {
   id: Id
@@ -13,6 +21,9 @@ export interface Trip {
   notes: string
   countryCodes: string[]
   pearlChain?: PearlChainPlan
+  travelerProfile?: TravelerProfile
+  emergencyNotes?: string
+  escapeWeatherCache?: EscapeWeatherCache
 }
 
 export interface StageCuttingOptions {
@@ -52,6 +63,7 @@ export interface CountryInfo {
   emergencyNumbers: { label: string; number: string }[]
   foreignOfficeUrl: string
   notes: string
+  creditCardAndCash?: string
 }
 
 export type StageType = 'tour' | 'ferry' | 'rest' | 'roundtrip'
@@ -76,6 +88,20 @@ export interface FerryInfo {
   notes: string
 }
 
+export interface TrackPoint {
+  lat: number
+  lon: number
+  elevation?: number
+}
+
+export interface ImportedTrack {
+  name: string
+  source: 'track' | 'route'
+  segments: TrackPoint[][]
+  distanceKm: number
+  importedAt: string
+}
+
 export interface Stage {
   id: Id
   tripId: Id
@@ -95,6 +121,8 @@ export interface Stage {
   routepointIds: Id[]
   notes: string
   polarstepsDraft?: PolarstepsDraft
+  importedTrack?: ImportedTrack
+  weatherCache?: StageWeatherCache
 }
 
 export type AccommodationType = 'hotel' | 'apartment' | 'camping' | 'other'
@@ -135,4 +163,19 @@ export interface Routepoint {
   links: { label: string; url: string }[]
   wikipediaUrl?: string
   googleMapsUrl?: string
+}
+
+export type ChecklistGroup = 'moto_check' | 'documents' | 'tech' | 'clothing' | 'camping' | 'hygiene' | 'food' | 'other'
+export type ChecklistPhase = 'weeks_before' | 'days_before' | 'departure_day'
+export type ChecklistContext = 'always' | 'camping' | 'ferry' | 'non_eu'
+
+export interface ChecklistItem {
+  id: Id
+  tripId: Id
+  title: string
+  group: ChecklistGroup
+  phase: ChecklistPhase
+  context: ChecklistContext
+  checked: boolean
+  note?: string
 }

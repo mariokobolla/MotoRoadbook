@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { MotoRoadbookDatabase } from './database'
-import { adoptPearlChain, deleteRoutepoint, deleteStage, importIdeas, savePearlChain, saveRoutepoint, saveStage } from './planning'
+import { createBackup, MotoRoadbookDatabase } from './database'
+import { adoptPearlChain, deleteRoutepoint, deleteStage, deleteTrip, importIdeas, loadStandardChecklist, savePearlChain, saveRoutepoint, saveStage, saveTrip } from './planning'
+import { COUNTRY_REFERENCE_SCOPE, referenceCountries } from './countries'
 import { seedRoutepoints, seedStages, seedTrip } from './seed'
 import { addCalendarDays, previewDays } from '../lib/stageCutter'
 import type { PearlChainPlan } from '../types/tour'
@@ -19,6 +20,61 @@ const plan: PearlChainPlan = {
 }
 
 describe('atomic planning operations', () => {
+  it('creates and edits trips with normalized country codes, preserving archived country notes and the latest chain', async () => {
+    const database = await openDatabase()
+    const created = await saveTrip({ ...seedTrip, id: 'new-trip', name: ' Meine Reise ', countryCodes: ['ch', 'CHE', 'ge', 'XYZ'] }, true, database)
+    expect(created.name).toBe('Meine Reise')
+    expect(created.countryCodes).toEqual(['CH', 'GE', 'XYZ'])
+    const countries = await database.countryInfos.where('tripId').equals(created.id).toArray()
+    expect(countries).toHaveLength(3)
+    expect(countries.find((country) => country.countryCode === 'XYZ')).toMatchObject({ roamingWarning: expect.stringContaining('unbekannt') })
+    const swiss = countries.find((country) => country.countryCode === 'CH')!
+    await database.countryInfos.update(swiss.id, { notes: 'Eigene Notiz', creditCardAndCash: 'Bank erledigt' })
+    await database.trips.update(created.id, { pearlChain: { ...plan, pointIds: [], cutAfterPointIds: [] } })
+    await saveTrip({ ...created, countryCodes: ['TR'] }, false, database)
+    expect((await database.trips.get(created.id))?.countryCodes).toEqual(['TR'])
+    await saveTrip({ ...created, countryCodes: ['CH', 'TR'] }, false, database)
+    expect(await database.countryInfos.get(swiss.id)).toMatchObject({ notes: 'Eigene Notiz', creditCardAndCash: 'Bank erledigt' })
+    expect((await database.trips.get(created.id))?.pearlChain).toMatchObject({ pointIds: [] })
+    expect(await database.stages.where('tripId').equals(created.id).count()).toBe(0)
+    await expect(saveTrip({ ...created, endDate: '2000-01-01' }, false, database)).rejects.toThrow(/Reiseende/)
+    await expect(saveTrip({ ...created, countryCodes: ['invalid'] }, false, database)).rejects.toThrow(/Länderkürzel/)
+    await expect(saveTrip({ ...created, id: COUNTRY_REFERENCE_SCOPE }, true, database)).rejects.toThrow(/reserviert/)
+    await expect(saveTrip({ ...created, id: 'missing-trip' }, false, database)).rejects.toThrow(/Reise/)
+  })
+
+  it('requires confirmation and cascades only the deleted trip, retaining other trips and reference countries', async () => {
+    const database = await openDatabase()
+    await loadStandardChecklist(seedTrip.id, database)
+    const other = await saveTrip({ ...seedTrip, id: 'other', countryCodes: ['CH'] }, true, database)
+    await loadStandardChecklist(other.id, database)
+    const before = (await createBackup(database)).data
+    await expect(deleteTrip(seedTrip.id, false, database)).rejects.toThrow(/bestätigt/)
+    expect((await createBackup(database)).data).toEqual(before)
+    await deleteTrip(seedTrip.id, true, database)
+    expect(await database.trips.toArray()).toEqual([other])
+    for (const table of [database.stages, database.routepoints, database.accommodations, database.countryInfos, database.checklistItems]) {
+      expect(await table.where('tripId').equals(seedTrip.id).count()).toBe(0)
+    }
+    expect(await database.checklistItems.where('tripId').equals(other.id).count()).toBeGreaterThan(0)
+    expect(await database.countryInfos.where('tripId').equals(COUNTRY_REFERENCE_SCOPE).count()).toBe(referenceCountries.length)
+    await deleteTrip(other.id, true, database)
+    database.close(); await database.open()
+    expect(await database.trips.count()).toBe(0)
+    expect(await database.checklistItems.count()).toBe(0)
+  })
+
+  it('rolls back metadata creation and cascading deletion if a dependent write fails', async () => {
+    const database = await openDatabase()
+    await loadStandardChecklist(seedTrip.id, database)
+    const before = (await createBackup(database)).data
+    database.countryInfos.hook('creating', (_key, country) => { if (country.tripId === 'will-fail') throw new Error('Länder-Schreibfehler') })
+    await expect(saveTrip({ ...seedTrip, id: 'will-fail', countryCodes: ['CH'] }, true, database)).rejects.toThrow(/Schreibfehler/)
+    expect((await createBackup(database)).data).toEqual(before)
+    database.checklistItems.hook('deleting', () => { throw new Error('Checklisten-Löschfehler') })
+    await expect(deleteTrip(seedTrip.id, true, database)).rejects.toThrow(/Löschfehler/)
+    expect((await createBackup(database)).data).toEqual(before)
+  })
   it('imports only valid batches into an existing trip with generated IDs and Maps links', async () => {
     const database = await openDatabase()
     const idea = { name: 'Eigene Idee', category: 'sight' as const, lat: 43, lon: 18, stayMinutes: 20, description: 'Aussicht' }

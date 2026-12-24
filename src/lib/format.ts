@@ -1,4 +1,13 @@
-import type { Routepoint, RoutepointCategory, Stage, StageType } from '../types/tour'
+import type { AccommodationType, BookingStatus, Routepoint, RoutepointCategory, Stage, StageType } from '../types/tour'
+
+export const bookingStatusLabels: Record<BookingStatus, string> = { idea: 'Idee · nicht gebucht', booked: 'Gebucht', paid: 'Bezahlt' }
+export const accommodationTypeLabels: Record<AccommodationType, string> = { hotel: 'Hotel', apartment: 'Apartment', camping: 'Camping', other: 'Sonstiges' }
+
+const distanceFormatter = new Intl.NumberFormat('de-DE', { maximumFractionDigits: 1 })
+export function formatKm(distance: number) {
+  if (!Number.isFinite(distance) || distance < 0) throw new Error('Die Kilometer müssen eine endliche, nichtnegative Zahl sein.')
+  return distanceFormatter.format(distance)
+}
 
 export const stageLabels: Record<StageType, string> = {
   tour: 'Motorradtour',

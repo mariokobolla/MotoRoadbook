@@ -6,10 +6,14 @@ import { buildPolarstepsPrompt, storyStats, storyTones } from '../lib/polarsteps
 import { stagePoints } from '../lib/format'
 import { GEMINI_API_KEY_STORAGE, readApiKey } from '../lib/settings'
 import { copyToClipboard } from '../lib/clipboard'
-import type { Accommodation, PolarstepsDraft, Routepoint, Stage } from '../types/tour'
+import type { Accommodation, PolarstepsDraft, Routepoint, Stage, TravelerProfile, Trip } from '../types/tour'
+import { defaultTravelerProfile } from '../lib/travelerProfile'
+import { TravelerProfileForm } from './TravelerProfileForm'
+import { SpeakButton } from './SpeakButton'
+import { CoverGenerator } from './CoverGenerator'
 
-export function PolarstepsStory({ stages, points, accommodations, selectedId, onSelect, online }: {
-  stages: Stage[]; points: Routepoint[]; accommodations: Accommodation[]; selectedId: string; onSelect: (id: string) => void; online: boolean
+export function PolarstepsStory({ trip, stages, points, accommodations, selectedId, onSelect, online }: {
+  trip: Trip; stages: Stage[]; points: Routepoint[]; accommodations: Accommodation[]; selectedId: string; onSelect: (id: string) => void; online: boolean
 }) {
   const [settings, setSettings] = useState(readApiKey)
   const [keyInput, setKeyInput] = useState('')
@@ -38,21 +42,22 @@ export function PolarstepsStory({ stages, points, accommodations, selectedId, on
         </label>
         <span className="badge">Prompt & Editor funktionieren offline</span>
       </div>
-      {stage ? <StoryEditor key={stage.id} stage={stage} points={points} accommodations={accommodations} apiKey={settings.key} online={online} /> : <div className="panel empty-state">Noch keine Etappe für eine Story vorhanden.</div>}
+      <TravelerProfileForm key={trip.id} trip={trip} />
+      {stage ? <StoryEditor key={stage.id} stage={stage} points={points} accommodations={accommodations} apiKey={settings.key} online={online} profile={trip.travelerProfile ?? defaultTravelerProfile} /> : <div className="panel empty-state">Noch keine Etappe für eine Story vorhanden.</div>}
       <details className="panel story-settings">
         <summary><KeyRound size={18} aria-hidden="true" />Lokale Einstellungen · optionaler Gemini-API-Key{settings.key ? ' hinterlegt' : ''}</summary>
         <div className="notice"><KeyRound size={18} aria-hidden="true" /><p>Der eigene Key liegt unverschlüsselt im localStorage dieses Browser-Ursprungs, nicht in Dexie oder Backups. Andere Anwendungen desselben Ursprungs können grundsätzlich darauf zugreifen – auch andere Projekte auf derselben GitHub-Pages-Domain. Nur auf einem vertrauenswürdigen Gerät verwenden, im Google-Projekt auf die benötigte API und Website einschränken und bei Bedarf widerrufen.</p></div>
         <label className="story-field" htmlFor="gemini-key">Eigener Gemini-API-Key<input id="gemini-key" type="password" autoComplete="off" spellCheck={false} value={keyInput} onChange={(event) => setKeyInput(event.target.value)} placeholder={settings.key ? 'Key hinterlegt · neuen Key zum Ersetzen eingeben' : 'Optional: eigenen Key eingeben'} /></label>
         <div className="story-actions"><button className="button secondary" onClick={() => storeKey()}>API-Key lokal speichern</button>{settings.key && <button className="button secondary" onClick={() => storeKey(true)}>API-Key entfernen</button>}</div>
         <p className="feedback" role="status">{settings.message}</p>
-        <p className="page-hint">Direktabruf: Google Gemini, Modell gemini-helium. Internet erforderlich; mögliche Kosten und Datenverarbeitung nach den Google-Bedingungen. Ohne Key gibt es keinen KI-Netzwerkaufruf.</p>
+        <p className="page-hint">Text-Direktabruf: Google Gemini, Modell gemini-helium. Bilder: gemini-nano-banana-2.1 mit aktiviertem Billing. Internet erforderlich; mögliche Kosten und Datenverarbeitung nach den Google-Bedingungen. Ohne Key gibt es keinen KI-Netzwerkaufruf.</p>
       </details>
     </div>
   )
 }
 
-function StoryEditor({ stage, points, accommodations, apiKey, online }: {
-  stage: Stage; points: Routepoint[]; accommodations: Accommodation[]; apiKey: string; online: boolean
+function StoryEditor({ stage, points, accommodations, apiKey, online, profile }: {
+  stage: Stage; points: Routepoint[]; accommodations: Accommodation[]; apiKey: string; online: boolean; profile: Readonly<TravelerProfile>
 }) {
   const [draft, setDraft] = useState<PolarstepsDraft>(() => stage.polarstepsDraft
     ? { ...stage.polarstepsDraft, selectedPointIds: [...stage.polarstepsDraft.selectedPointIds] }
@@ -64,7 +69,7 @@ function StoryEditor({ stage, points, accommodations, apiKey, online }: {
   const request = useRef<AbortController | null>(null)
   useEffect(() => () => request.current?.abort(), [])
   const availablePoints = stagePoints(stage, points)
-  const prompt = buildPolarstepsPrompt(stage, points, draft, accommodations)
+  const prompt = buildPolarstepsPrompt(stage, points, draft, accommodations, profile)
   const stats = storyStats(draft.generatedText ?? '', draft.tone)
 
   function change(patch: Partial<PolarstepsDraft>) {
@@ -137,7 +142,7 @@ function StoryEditor({ stage, points, accommodations, apiKey, online }: {
           <label className="sr-only" htmlFor="story-prompt">Live-Prompt</label><textarea id="story-prompt" className="prompt-preview" readOnly rows={19} value={prompt} />
           <button className="button secondary" onClick={() => { void copy(prompt, 'Prompt') }}><Copy size={17} aria-hidden="true" />Prompt kopieren</button>
           {apiKey && <div className="story-ai">
-            <label className="story-consent"><input type="checkbox" checked={consent} disabled={busy !== null} onChange={(event) => setConsent(event.target.checked)} /><span>Ich möchte den sichtbaren Prompt inklusive ausgewählter GPS-Orte, Anekdoten und freiwilliger Angaben an Google Gemini senden. Der Abruf kann Kosten verursachen und ersetzt Titel und Text im Editor.</span></label>
+            <label className="story-consent"><input type="checkbox" checked={consent} disabled={busy !== null} onChange={(event) => setConsent(event.target.checked)} /><span>Ich möchte den sichtbaren Prompt mit Tour-Profil (Fahrer / Motorräder), ausgewählten GPS-Orten, Anekdoten und freiwilligen Angaben an Google Gemini senden. Der Abruf kann Kosten verursachen und ersetzt Titel und Text im Editor.</span></label>
             <button className="button primary" disabled={!online || !consent || busy !== null} onClick={() => { void generate() }}><Sparkles size={17} aria-hidden="true" />{busy === 'generate' ? 'KI schreibt …' : 'Text direkt mit KI generieren'}</button>
             {!online && <p className="feedback">Du bist offline. Prompt, Editor und Speichern bleiben nutzbar.</p>}
           </div>}
@@ -151,10 +156,12 @@ function StoryEditor({ stage, points, accommodations, apiKey, online }: {
           <label className="story-field" htmlFor="story-text">Polarsteps-Text<textarea id="story-text" rows={11} value={draft.generatedText ?? ''} onChange={(event) => change({ generatedText: event.target.value })} placeholder="KI-Ergebnis hier einfügen oder die Geschichte selbst schreiben …" /></label>
         </fieldset>
         <p className="story-counter" role="status">{stats.words} Wörter · ~{stats.readingTime} Min. Lesezeit – {stats.assessment}</p>
+        <SpeakButton text={[draft.generatedTitle, draft.generatedText].filter(Boolean).join('\n\n')} label="Polarsteps-Ergebnis" />
         <div className="story-actions"><button className="button primary" disabled={busy !== null} onClick={() => { void save() }}><Save size={17} aria-hidden="true" />{busy === 'save' ? 'Speichert …' : 'Entwurf speichern'}</button><button className="button secondary" disabled={!draft.generatedText?.trim() || busy !== null} onClick={() => { void copy([draft.generatedTitle?.trim(), draft.generatedText?.trim()].filter(Boolean).join('\n\n'), 'Polarsteps-Text') }}><Copy size={17} aria-hidden="true" />Für Polarsteps kopieren</button></div>
         <p className="feedback" role="status">{message}</p>
         <p className="page-hint">Vor Etappen- oder Ansichtswechsel bitte speichern. Der Fotobuch-Check ist eine Längenempfehlung (180 Wörter/Minute), keine technische Polarsteps-Grenze. KI-Texte vor Veröffentlichung prüfen.</p>
       </section>
+      <CoverGenerator stage={stage} points={points.filter((point) => draft.selectedPointIds.includes(point.id))} profile={profile} apiKey={apiKey} online={online} anecdotes={draft.anecdotes} />
     </>
   )
 }
