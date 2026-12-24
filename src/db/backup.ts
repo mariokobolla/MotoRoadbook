@@ -1,8 +1,10 @@
 import type { Accommodation, ChecklistItem, CountryInfo, Routepoint, Stage, Trip } from '../types/tour'
 import { list, numberValue, object, parseAccommodation, parseChecklistItem, parseCountryInfo, parseRoutepoint, parseStage, parseTrip, timestamp } from '../lib/tourValidation'
-import { previewDays } from '../lib/stageCutter'
+import { assertTripPlan } from '../lib/planningIntegrity'
 import { COUNTRY_REFERENCE_SCOPE } from './countries'
 import { db } from './database'
+import { getUndoHistory } from './undo'
+import { flushAllAutoSaves } from '../lib/autoSave'
 
 export interface RoadbookBackup {
   format: 'motoroadbook'
@@ -33,31 +35,9 @@ export function validateBackup(value: unknown): RoadbookBackup {
   }
   const trips = new Map(data.trips.map((trip) => [trip.id, trip]))
   if (trips.has(COUNTRY_REFERENCE_SCOPE)) throw new Error('Reservierte Länder-Referenz-ID darf keine Reise-ID sein.')
-  const points = new Map(data.routepoints.map((point) => [point.id, point]))
-  const stays = new Map(data.accommodations.map((stay) => [stay.id, stay]))
   for (const entity of [...data.routepoints, ...data.accommodations, ...data.stages, ...data.checklistItems]) if (!trips.has(entity.tripId)) throw new Error(`Verwaiste Reisezuordnung: ${entity.id}.`)
   for (const country of data.countryInfos) if (country.tripId !== COUNTRY_REFERENCE_SCOPE && !trips.has(country.tripId)) throw new Error(`Länderinfo ${country.id} gehört zu keiner vorhandenen Reise.`)
-  const days = new Set<string>()
-  for (const stage of data.stages) {
-    const key = JSON.stringify([stage.tripId, stage.dayNumber])
-    if (days.has(key)) throw new Error('Tag-Nummern müssen innerhalb einer Reise eindeutig sein.')
-    days.add(key)
-    for (const id of stage.routepointIds) if (points.get(id)?.tripId !== stage.tripId) throw new Error(`Etappe ${stage.title}: Ziel ${id} fehlt oder gehört zu einer anderen Reise.`)
-    for (const id of [stage.startAccommodationId, stage.endAccommodationId]) if (id !== undefined && stays.get(id)?.tripId !== stage.tripId) throw new Error(`Etappe ${stage.title}: Unterkunft fehlt oder gehört zu einer anderen Reise.`)
-    if (stage.polarstepsDraft?.selectedPointIds.some((id) => !stage.routepointIds.includes(id))) throw new Error(`Etappe ${stage.title}: Story-Auswahl enthält nicht zugeordnete Ziele.`)
-  }
-  for (const trip of data.trips) if (trip.pearlChain) {
-    const plan = trip.pearlChain
-    const selected = plan.pointIds.map((id) => {
-      const point = points.get(id)
-      if (!point || point.tripId !== trip.id) throw new Error('Eine Perlenkette verweist auf fehlende oder fremde Ziele.')
-      return point
-    })
-    previewDays(selected, plan.cutAfterPointIds, plan.options)
-    if ((plan.startPointId && plan.startPointId !== plan.pointIds[0]) ||
-        (plan.endPointId && plan.endPointId !== plan.pointIds[plan.pointIds.length - 1]) ||
-        (plan.startPointId && plan.startPointId === plan.endPointId)) throw new Error('Ungültige Start-/Zielzuordnung in der Perlenkette.')
-  }
+  for (const trip of data.trips) assertTripPlan(trip, data.stages, data.routepoints, data.accommodations)
   return { format: 'motoroadbook', schemaVersion, exportedAt: timestamp(root.exportedAt, 'Exportzeit'), data }
 }
 
@@ -70,6 +50,7 @@ export function parseBackupJson(text: string) {
 export async function restoreBackup(value: unknown, confirmed: boolean, database = db) {
   if (!confirmed) throw new Error('Das vollständige Ersetzen muss ausdrücklich bestätigt werden.')
   const backup = validateBackup(value)
+  await flushAllAutoSaves()
   await database.transaction('rw', database.tables, async () => {
     for (const table of database.tables) await table.clear()
     await database.trips.bulkAdd(backup.data.trips)
@@ -79,4 +60,5 @@ export async function restoreBackup(value: unknown, confirmed: boolean, database
     await database.stages.bulkAdd(backup.data.stages)
     await database.checklistItems.bulkAdd(backup.data.checklistItems)
   })
+  getUndoHistory(database).clear()
 }

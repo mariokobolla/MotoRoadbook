@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { seedAccommodations, seedRoutepoints, seedStages } from '../db/seed'
+import { seedAccommodations, seedRoutepoints, seedStages, seedTrip } from '../db/seed'
 import type { PolarstepsDraft } from '../types/tour'
-import { buildPolarstepsPrompt, storyStats } from './polarsteps'
+import { buildPolarstepsPrompt, buildPrologPrompt, storyStats } from './polarsteps'
 
 const draft: PolarstepsDraft = {
   selectedPointIds: ['point-stari-most', 'point-blagaj', 'point-sedlo'],
@@ -12,6 +12,24 @@ const draft: PolarstepsDraft = {
 }
 
 describe('Polarsteps prompt builder', () => {
+  it('builds a chronological prolog with the exact profile, distinguishes planning from travel and excludes private notes', () => {
+    const prompt = buildPrologPrompt({ ...seedTrip, notes: 'PRIVATE-NOTES', emergencyNotes: 'PRIVATE-POLICY',
+      travelerProfile: { greeting: 'Servus, ', farewell: 'Bis bald', ridersAndBikes: 'Zwei echte Testbikes mit Koffern' },
+      journalEntries: [
+        { id: 'later', date: '2026-09-10', text: 'Etappen übernommen', source: 'automatic' },
+        { id: 'earlier', date: '2026-09-01', text: 'Fähre gebucht', source: 'manual' },
+      ],
+    })
+    expect(prompt.indexOf('Fähre gebucht')).toBeLessThan(prompt.indexOf('Etappen übernommen'))
+    expect(prompt).toContain('[automatische App-Planänderung]')
+    expect(prompt).toContain('"Servus, "')
+    expect(prompt).toContain('"Bis bald"')
+    expect(prompt).toContain('Zwei echte Testbikes mit Koffern')
+    expect(prompt).toContain('Erfinde keine')
+    expect(prompt).not.toContain('PRIVATE')
+    expect(buildPrologPrompt(seedTrip)).toContain('Noch keine Meilensteine')
+    expect(buildPolarstepsPrompt({ ...seedStages[0]!, dayNotes: 'Ein echter Kaffeestopp' }, [], draft)).toContain('Ein echter Kaffeestopp')
+  })
   it('uses the saved traveler greeting, sign-off and exact bikes without dropping trailing greeting whitespace', () => {
     const profile = { greeting: 'Servus zusammen, ', farewell: 'Bis morgen, das Testteam', ridersAndBikes: 'Fahrerin: Test-Bike mit silbernen Koffern' }
     const prompt = buildPolarstepsPrompt(seedStages[0]!, seedRoutepoints, draft, [], profile)

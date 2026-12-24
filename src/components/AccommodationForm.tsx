@@ -2,10 +2,10 @@ import { useState, type FormEvent } from 'react'
 import { Dialog } from './Dialog'
 import type { Accommodation } from '../types/tour'
 import { accommodationTypeLabels, bookingStatusLabels } from '../lib/format'
-import { saveAccommodation } from '../db/transfers'
+import { deleteAccommodation, saveAccommodation } from '../db/transfers'
 
 export function AccommodationForm({ tripId, stageId, field, stay, onClose, onSaved }: {
-  tripId: string; stageId: string; field: 'startAccommodationId' | 'endAccommodationId'; stay?: Accommodation; onClose: () => void; onSaved: () => void
+  tripId: string; stageId: string; field: 'startAccommodationId' | 'endAccommodationId'; stay?: Accommodation; onClose: () => void; onSaved: (deleted?: boolean) => void
 }) {
   const [form, setForm] = useState(() => ({
     name: stay?.name ?? '', type: stay?.type ?? 'hotel', address: stay?.address ?? '',
@@ -13,6 +13,7 @@ export function AccommodationForm({ tripId, stageId, field, stay, onClose, onSav
     status: stay?.status ?? 'idea', notes: stay?.notes ?? '',
   }))
   const [busy, setBusy] = useState(false), [error, setError] = useState('')
+  const [confirmDelete, setConfirmDelete] = useState(false)
   async function submit(event: FormEvent) {
     event.preventDefault(); setBusy(true); setError('')
     try {
@@ -37,5 +38,8 @@ export function AccommodationForm({ tripId, stageId, field, stay, onClose, onSav
     <label className="story-field">Booking.com / Buchungs-URL<input type="url" value={form.bookingUrl} onChange={(event) => setForm({ ...form, bookingUrl: event.target.value })} /></label>
     <div className="story-input-grid"><label className="story-field">Buchungsnummer<input value={form.bookingNumber} onChange={(event) => setForm({ ...form, bookingNumber: event.target.value })} /></label><label className="story-field">Buchungsstatus<select value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value as Accommodation['status'] })}>{Object.entries(bookingStatusLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label></div>
     <label className="story-field">Unterkunftsnotizen<textarea rows={4} value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })} placeholder="Parkplatz / Garage, Check-in, Stornofrist …" /></label>
-    </fieldset>{error && <p className="notice error" role="alert">{error}</p>}<div className="dialog-actions"><button type="button" className="button secondary" disabled={busy} onClick={onClose}>Abbrechen</button><button className="button primary" disabled={busy}>{busy ? 'Speichert …' : 'Unterkunft speichern'}</button></div></form></Dialog>
+    </fieldset>{stay && <details><summary>Unterkunft und alle Zuordnungen löschen</summary><p>Diese Unterkunft wird aus allen Etappen entfernt. Buchungsdaten gehen verloren, können aber in dieser Sitzung mit Rückgängig wiederhergestellt werden.</p><label className="story-consent"><input type="checkbox" disabled={busy} checked={confirmDelete} onChange={(event) => setConfirmDelete(event.target.checked)} /><span>Ich bestätige das Löschen dieser Unterkunft und aller Start-/Ziel-Zuordnungen.</span></label><button type="button" className="button secondary" disabled={busy || !confirmDelete} onClick={() => {
+      setBusy(true); setError('')
+      void deleteAccommodation(tripId, stay.id, confirmDelete).then(() => onSaved(true)).catch((error: unknown) => setError(String(error))).finally(() => setBusy(false))
+    }}>Unterkunft löschen</button></details>}{error && <p className="notice error" role="alert">{error}</p>}<div className="dialog-actions"><button type="button" className="button secondary" disabled={busy} onClick={onClose}>Abbrechen</button><button className="button primary" disabled={busy}>{busy ? 'Speichert …' : 'Unterkunft speichern'}</button></div></form></Dialog>
 }

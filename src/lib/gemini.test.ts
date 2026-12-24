@@ -1,10 +1,30 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { generateGeminiCover, generateGeminiEmergency, generateGeminiIdeas, generateGeminiStory } from './gemini'
+import { generateGeminiCover, generateGeminiEmergency, generateGeminiHelp, generateGeminiIdeas, generateGeminiRegulations, generateGeminiStory } from './gemini'
 import { emergencyPackageFixture } from '../test/weatherFixtures'
 
 afterEach(() => vi.unstubAllGlobals())
 
 describe('optional Gemini generation', () => {
+  it('uses explicit Google Search grounding without incompatible JSON output constraints', async () => {
+    const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ candidates: [{
+      finishReason: 'STOP', content: { parts: [{ text: 'Aktuelle Quellen prüfen.' }] },
+      groundingMetadata: { groundingChunks: [{ web: { uri: 'https://www.adac.de/', title: 'ADAC' } }] },
+    }] })))
+    vi.stubGlobal('fetch', fetch)
+    expect(await generateGeminiRegulations('Nur dieser Länder-Prompt', 'test-placeholder')).toMatchObject({ text: 'Aktuelle Quellen prüfen.', sources: [{ title: 'ADAC' }] })
+    const body = JSON.parse(fetch.mock.calls[0]![1].body)
+    expect(body.tools).toEqual([{ google_search: {} }])
+    expect(body.contents[0].parts[0].text).toBe('Nur dieser Länder-Prompt')
+    expect(body.generationConfig).not.toHaveProperty('responseMimeType')
+    expect(body.generationConfig).not.toHaveProperty('responseSchema')
+  })
+  it('validates help answers and does not fall back to empty success-shaped responses', async () => {
+    const fetch = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: '{"answer":"Backup manuell übertragen."}' }] } }] })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: '{"answer":""}' }] } }] })))
+    vi.stubGlobal('fetch', fetch)
+    expect(await generateGeminiHelp('Nur FAQ und Frage', 'test-placeholder')).toBe('Backup manuell übertragen.')
+    await expect(generateGeminiHelp('Test', 'test-placeholder')).rejects.toThrow(/Hilfe-Antwort/)
+  })
   it('validates emergency packages from the shared transport and never imports model output', async () => {
     const fixture = emergencyPackageFixture()
     const fetch = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(fixture) }] } }] })))

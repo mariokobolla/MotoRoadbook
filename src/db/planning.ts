@@ -8,6 +8,8 @@ import { parseChecklistItem, parseTrip } from '../lib/tourValidation'
 import { canonicalCountryCode, COUNTRY_REFERENCE_SCOPE, countryInfoForTrip } from './countries'
 import { standardChecklist } from './checklistSeed'
 import { parseEmergencyPackage, type EmergencyPackage } from '../lib/emergency'
+import { getUndoHistory, mutate } from './undo'
+import { flushAllAutoSaves } from '../lib/autoSave'
 
 async function requireTrip(tripId: string, database: MotoRoadbookDatabase) {
   const trip = await database.trips.get(tripId)
@@ -26,11 +28,14 @@ export async function saveTrip(trip: Trip, isNew: boolean, database = db) {
     const saved: Trip = { ...existing, ...checked }
     if (existing?.pearlChain) saved.pearlChain = existing.pearlChain
     else delete saved.pearlChain
-    for (const key of ['emergencyNotes', 'escapeWeatherCache'] as const) {
+    for (const key of ['emergencyNotes', 'escapeWeatherCache', 'journalEntries', 'logPlanningChanges', 'prologDraft'] as const) {
       delete saved[key]
     }
     if (existing?.emergencyNotes !== undefined) saved.emergencyNotes = existing.emergencyNotes
     if (existing?.escapeWeatherCache) saved.escapeWeatherCache = existing.escapeWeatherCache
+    if (existing?.journalEntries) saved.journalEntries = existing.journalEntries
+    if (existing?.logPlanningChanges !== undefined) saved.logPlanningChanges = existing.logPlanningChanges
+    if (existing?.prologDraft) saved.prologDraft = existing.prologDraft
     if (isNew) await database.trips.add(saved)
     else await database.trips.put(saved)
     const current = await database.countryInfos.where('tripId').equals(saved.id).toArray()
@@ -46,17 +51,19 @@ export async function saveTrip(trip: Trip, isNew: boolean, database = db) {
 export async function deleteTrip(tripId: string, confirmed: boolean, database = db) {
   if (!confirmed) throw new Error('Das endgültige Löschen der Reise muss ausdrücklich bestätigt werden.')
   if (tripId === COUNTRY_REFERENCE_SCOPE) throw new Error('Länder-Referenzen dürfen nicht als Reise gelöscht werden.')
-  return database.transaction('rw', database.tables, async () => {
+  await flushAllAutoSaves()
+  await database.transaction('rw', database.tables, async () => {
     await requireTrip(tripId, database)
     for (const table of [database.stages, database.routepoints, database.accommodations, database.countryInfos, database.checklistItems]) {
       await table.where('tripId').equals(tripId).delete()
     }
     await database.trips.delete(tripId)
   })
+  getUndoHistory(database).clear()
 }
 
 export async function loadStandardChecklist(tripId: string, database = db) {
-  return database.transaction('rw', [database.trips, database.checklistItems], async () => {
+  return mutate(database, tripId, 'Standard-Packliste ergänzt', [database.trips, database.checklistItems], async () => {
     await requireTrip(tripId, database)
     const templates = standardChecklist(tripId)
     const existing = await database.checklistItems.bulkGet(templates.map((item) => item.id))
@@ -76,7 +83,7 @@ async function requireChecklistItem(tripId: string, id: string, database: MotoRo
 
 export async function saveChecklistItem(item: ChecklistItem, isNew: boolean, database = db) {
   const checked = parseChecklistItem(item)
-  return database.transaction('rw', [database.trips, database.checklistItems], async () => {
+  return mutate(database, item.tripId, isNew ? 'Checklistenpunkt angelegt' : 'Checklistenpunkt geändert', [database.trips, database.checklistItems], async () => {
     await requireTrip(checked.tripId, database)
     if (isNew) await database.checklistItems.add(checked)
     else {
@@ -90,14 +97,14 @@ export async function saveChecklistItem(item: ChecklistItem, isNew: boolean, dat
 
 export async function setChecklistChecked(tripId: string, id: string, checked: boolean, database = db) {
   if (typeof checked !== 'boolean') throw new Error('Checklisten-Status muss true oder false sein.')
-  return database.transaction('rw', [database.trips, database.checklistItems], async () => {
+  return mutate(database, tripId, checked ? 'Checklistenpunkt abgehakt' : 'Checklistenpunkt wieder geöffnet', [database.trips, database.checklistItems], async () => {
     await requireChecklistItem(tripId, id, database)
     await database.checklistItems.update(id, { checked })
   })
 }
 
 export async function deleteChecklistItem(tripId: string, id: string, database = db) {
-  return database.transaction('rw', [database.trips, database.checklistItems], async () => {
+  return mutate(database, tripId, 'Checklistenpunkt gelöscht', [database.trips, database.checklistItems], async () => {
     await requireChecklistItem(tripId, id, database)
     await database.checklistItems.delete(id)
   })
@@ -114,7 +121,7 @@ async function orderedPoints(tripId: string, ids: string[], database: MotoRoadbo
 
 export async function importIdeas(tripId: string, ideas: RoutepointIdea[], database = db) {
   const checked = parseIdeaValues(ideas)
-  return database.transaction('rw', [database.trips, database.routepoints], async () => {
+  return mutate(database, tripId, 'Ziele importiert', [database.trips, database.routepoints], async () => {
     await requireTrip(tripId, database)
     const points: Routepoint[] = checked.map((idea) => ({ ...idea, id: crypto.randomUUID(), tripId, links: [], googleMapsUrl: mapsCheckUrl(idea) }))
     await database.routepoints.bulkAdd(points)
@@ -125,7 +132,7 @@ export async function importIdeas(tripId: string, ideas: RoutepointIdea[], datab
 export async function appendEmergencyPackage(tripId: string, value: EmergencyPackage, confirmed: boolean, database = db) {
   if (!confirmed) throw new Error('Das Anhängen des ungeprüften Notfallplans muss ausdrücklich bestätigt werden.')
   const checked = parseEmergencyPackage(value)
-  return database.transaction('rw', [database.trips, database.routepoints, database.stages], async () => {
+  return mutate(database, tripId, 'Notfall-Etappen angehängt', [database.trips, database.routepoints, database.stages], async () => {
     const trip = await requireTrip(tripId, database)
     const points = await importIdeas(tripId, checked.routepoints, database)
     const existing = await database.stages.where('tripId').equals(tripId).toArray()
@@ -142,14 +149,14 @@ export async function appendEmergencyPackage(tripId: string, value: EmergencyPac
       endDate: stages.reduce((date, stage) => stage.date > date ? stage.date : date, trip.endDate),
     })
     return { points, stages }
-  })
+  }, { log: true })
 }
 
 export async function saveRoutepoint(point: Routepoint, isNew: boolean, database = db) {
   const checked = parseIdeaValues([point])[0]!
   const saved = { ...point, ...checked, googleMapsUrl: mapsCheckUrl(checked) }
   if (!checked.wikipediaUrl) delete saved.wikipediaUrl
-  return database.transaction('rw', [database.trips, database.routepoints], async () => {
+  return mutate(database, point.tripId, isNew ? 'Ziel angelegt' : 'Ziel geändert', [database.trips, database.routepoints], async () => {
     await requireTrip(point.tripId, database)
     if (isNew) await database.routepoints.add(saved)
     else {
@@ -163,7 +170,7 @@ export async function saveRoutepoint(point: Routepoint, isNew: boolean, database
 }
 
 export async function deleteRoutepoint(tripId: string, pointId: string, database = db) {
-  return database.transaction('rw', [database.trips, database.routepoints, database.stages], async () => {
+  return mutate(database, tripId, 'Ziel gelöscht', [database.trips, database.routepoints, database.stages], async () => {
     const trip = await requireTrip(tripId, database)
     const point = await database.routepoints.get(pointId)
     if (!point || point.tripId !== tripId) throw new Error('Das Ziel wurde nicht gefunden.')
@@ -198,7 +205,7 @@ function validateStage(stage: Stage) {
 
 export async function saveStage(stage: Stage, isNew: boolean, database = db) {
   validateStage(stage)
-  return database.transaction('rw', [database.trips, database.stages, database.routepoints, database.accommodations], async () => {
+  return mutate(database, stage.tripId, isNew ? 'Etappe angelegt' : 'Etappe geändert', [database.trips, database.stages, database.routepoints, database.accommodations], async () => {
     const trip = await requireTrip(stage.tripId, database)
     let existing: Stage | undefined
     if (!isNew) {
@@ -217,6 +224,10 @@ export async function saveStage(stage: Stage, isNew: boolean, database = db) {
     }
     const saved: Stage = { ...existing, ...stage, title: stage.title.trim() }
     if (!isNew) {
+      if (existing?.dayNotes !== undefined) saved.dayNotes = existing.dayNotes
+      else delete saved.dayNotes
+      if (existing?.dayRules) saved.dayRules = existing.dayRules
+      else delete saved.dayRules
       if (existing?.weatherCache) saved.weatherCache = existing.weatherCache
       else delete saved.weatherCache
       if (existing?.polarstepsDraft) saved.polarstepsDraft = existing.polarstepsDraft
@@ -231,16 +242,16 @@ export async function saveStage(stage: Stage, isNew: boolean, database = db) {
     else await database.stages.put(saved)
     await database.trips.update(trip.id, { startDate: stage.date < trip.startDate ? stage.date : trip.startDate, endDate: stage.date > trip.endDate ? stage.date : trip.endDate })
     return saved
-  })
+  }, { log: true })
 }
 
 export async function deleteStage(tripId: string, stageId: string, database = db) {
-  return database.transaction('rw', [database.trips, database.stages], async () => {
+  return mutate(database, tripId, 'Etappe gelöscht', [database.trips, database.stages], async () => {
     await requireTrip(tripId, database)
     const stage = await database.stages.get(stageId)
     if (!stage || stage.tripId !== tripId) throw new Error('Die Etappe wurde nicht gefunden.')
     await database.stages.delete(stageId)
-  })
+  }, { log: true })
 }
 
 function validateEndpoints(plan: PearlChainPlan) {
@@ -250,7 +261,7 @@ function validateEndpoints(plan: PearlChainPlan) {
 }
 
 export async function savePearlChain(tripId: string, plan: PearlChainPlan, database = db) {
-  return database.transaction('rw', [database.trips, database.routepoints], async () => {
+  return mutate(database, tripId, 'Perlenkette gespeichert', [database.trips, database.routepoints], async () => {
     await requireTrip(tripId, database)
     validateEndpoints(plan)
     const points = await orderedPoints(tripId, plan.pointIds, database)
@@ -260,7 +271,7 @@ export async function savePearlChain(tripId: string, plan: PearlChainPlan, datab
 }
 
 export async function adoptPearlChain(tripId: string, plan: PearlChainPlan, expectedStages: Stage[], replaceConfirmed: boolean, database = db) {
-  return database.transaction('rw', [database.trips, database.routepoints, database.stages, database.accommodations], async () => {
+  return mutate(database, tripId, 'Perlenkette als Etappen übernommen', [database.trips, database.routepoints, database.stages, database.accommodations], async () => {
     const trip = await requireTrip(tripId, database)
     const current = await database.stages.where('tripId').equals(tripId).toArray()
     if (current.length !== expectedStages.length || current.some((stage) => JSON.stringify(stage) !== JSON.stringify(expectedStages.find((expected) => expected.id === stage.id)))) {
@@ -291,5 +302,5 @@ export async function adoptPearlChain(tripId: string, plan: PearlChainPlan, expe
     const lastDate = stages[stages.length - 1]!.date
     await database.trips.update(tripId, { pearlChain: plan, endDate: lastDate > trip.endDate ? lastDate : trip.endDate })
     return stages
-  })
+  }, { log: true })
 }

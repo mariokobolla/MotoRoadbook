@@ -11,6 +11,8 @@ export interface TravelerProfile {
   farewell: string
   ridersAndBikes: string
 }
+export interface JournalEntry { id: Id; date: LocalDate; text: string; source: 'manual' | 'automatic' }
+export interface PrologDraft { title: string; text: string }
 
 export interface Trip {
   id: Id
@@ -24,6 +26,9 @@ export interface Trip {
   travelerProfile?: TravelerProfile
   emergencyNotes?: string
   escapeWeatherCache?: EscapeWeatherCache
+  journalEntries?: JournalEntry[]
+  logPlanningChanges?: boolean
+  prologDraft?: PrologDraft
 }
 
 export interface StageCuttingOptions {
@@ -123,6 +128,15 @@ export interface Stage {
   polarstepsDraft?: PolarstepsDraft
   importedTrack?: ImportedTrack
   weatherCache?: StageWeatherCache
+  dayNotes?: string
+  dayRules?: DayRules
+}
+
+export type PauseKind = 'coffee' | 'lunch' | 'afternoon'
+export interface DayRules {
+  latestArrival: LocalTime
+  pauseTimes: Record<PauseKind, LocalTime>
+  eveningFuelStop: boolean
 }
 
 export type AccommodationType = 'hotel' | 'apartment' | 'camping' | 'other'

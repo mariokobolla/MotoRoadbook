@@ -382,6 +382,155 @@ bestätigtes Löschen funktionieren offline und sind im V4-Backup enthalten.
 Die Vorlage ist eine anpassbare Planungshilfe, keine vollständige
 Wartungsanleitung oder individuelle medizinische Beratung.
 
+## Rückgängig & Auto-Save (Meilenstein 5A)
+
+**Rückgängig** in der Kopfzeile zeigt die letzte Aktion. **Strg+Z / Cmd+Z**
+funktioniert außerhalb von Eingabefeldern; innerhalb bleibt die native
+Textbearbeitung erhalten. Bis zu **zehn Schritte** werden nur im
+Arbeitsspeicher dieser App-Sitzung gehalten, ohne Redo. Ziele, Etappen,
+Unterkünfte, Checklisten, Imports, GPX und Perlenketten-Übernahmen werden
+einschließlich betroffener Zuordnungen atomar wiederhergestellt.
+Das Löschen einer Unterkunft entfernt ihre Start-/Ziel-Zuordnungen aus
+allen Etappen; Rückgängig stellt beides gemeinsam wieder her.
+Unabhängige neuere Felder bleiben erhalten. Bei widersprüchlichen Änderungen
+(etwa aus einem anderen Tab) bricht Undo vollständig mit einer Meldung ab,
+statt fremde Änderungen zu überschreiben. Neuladen, Reise-Löschen und
+erfolgreicher vollständiger Backup-Ersatz leeren den Verlauf.
+Reise-Löschen selbst ist nicht per Undo rückgängig zu machen.
+
+Reisenotizen, tägliche Polarsteps-Entwürfe, Prolog, Planungs-Log und
+Unterwegs-Notizen speichern nach **800 ms Eingabepause** automatisch lokal.
+Der Status meldet ausstehende Speicherung, Erfolg oder Fehler. Manuelle
+Speicherbuttons sichern sofort. Vor Ansichts-/Etappen-/Reisewechseln und
+Undo werden offene Auto-Saves abgeschlossen; während eines solchen Wechsels
+ist die bisherige Ansicht kurz nicht bedienbar, damit Eingaben nicht
+versehentlich noch der vorherigen Etappe zugeordnet werden.
+Fehler lassen die Eingaben im Sitzungsspeicher bestehen und blockieren den
+Wechsel: erneut versuchen, Text sichern oder ausdrücklich verwerfen.
+Verstecken / Verlassen versucht ebenfalls zu sichern bzw. warnt bei offenen
+Eingaben. Ein abruptes Beenden durch Betriebssystem oder Akkuverlust kann
+trotzdem ungesicherte Änderungen verlieren. Ziele-/Etappen-/Buchungsformulare
+und Perlenketten-Entwürfe behalten ihre ausdrücklichen Speicherbuttons.
+
+## Optionales Reisetagebuch & Polarsteps-Prolog
+
+Das standardmäßig eingeklappte Panel **Reisetagebuch & Prolog** in Übersicht
+und Etappen-Planer enthält datierte, bearbeitbare Meilensteine.
+**Wichtige Planungs-Änderungen automatisch ins Log schreiben** ist
+standardmäßig **aus**. Nach Aktivierung werden z. B. Etappenänderungen,
+Unterkunftsbuchungs-Änderungen, Notfallplan-Anhängen und Etappenübernahmen
+mit der Aktion gespeichert und zusammen mit ihr rückgängig gemacht.
+Solche App-Einträge bestätigen keine tatsächliche Buchung oder Befahrung.
+
+Jede Etappe hat eine freiwillige **Unterwegs-Notiz** für ihre Tagesgeschichte.
+Unter **Polarsteps-Story → Beitragstyp** erstellt
+**Prolog aus Planungs-Log generieren** einen Offline-Prompt mit chronologischem
+Log, Begrüßung, Verabschiedung und den echten Motorrädern aus dem Tour-Profil.
+Der separat gespeicherte Prolog überschreibt keine Tagesgeschichte.
+Optionaler Gemini-Direktabruf nur nach Zustimmung; der sichtbare Prompt wird
+übertragen. Keine Policen, Buchungscodes oder vertraulichen Angaben eintragen.
+
+`Trip.journalEntries`, `Trip.logPlanningChanges`, `Trip.prologDraft` und
+`Stage.dayNotes` sind optionale, nicht indizierte Felder. Die Datenbank bleibt
+verlustfrei bei **V4**; alte Bestände benötigen keine Neuanlage. Vollständige
+Backups validieren und erhalten diese Felder. Der flüchtige Undo-Verlauf
+und ungespeicherte Eingaben sind dagegen nicht Teil eines Backups.
+
+## Hilfe & aktuelle Länderprüfung
+
+**Hilfe** bietet offline verständliche Anleitungen zu Schnellstart,
+Perlenkette, OneDrive, Kurviger/Zumo, Tour-Wächter und iPhone.
+**Hilfe-Kontext + Frage kopieren** kombiniert ausschließlich FAQ und die
+selbst eingegebene Frage, keine automatisch ausgelesenen Reise-/GPS-Daten
+oder privaten Notizen. Optional kann Gemini nach Zustimmung antworten.
+
+Jedes Land hat **Aktuelle Maut & Vorschriften prüfen** mit Links zu
+Auswärtigem Amt und ADAC sowie, wo vorhanden, Betreibern / Bip&Go.
+Direktlinks sind Einstiege, keine Garantie für unveränderte Seitenadressen.
+Der Prüf-Prompt funktioniert offline ohne Key. Der freiwillige Direktabruf
+verwendet Google Gemini mit `tools: [{ google_search: {} }]` und kann neben
+Modellkosten auch Suchkosten verursachen. Eine Antwort ohne vollständigen
+Text und belegte Webquellen wird **nicht** als aktuelle Prüfung übernommen.
+Abrufdatum, Quellenlinks und ggf. isoliert dargestellte Google-Suchvorschläge
+werden angezeigt. Bei Fehlern bleibt das vorherige erfolgreiche Ergebnis.
+**Prüfung in Ländernotizen speichern** hängt die datierte Zusammenfassung
+mit Quellen an, ohne vorhandene eigene Notizen zu ersetzen. Sie ist danach
+offline und im Backup verfügbar. Abrufdatum ist kein Gültigkeitsnachweis;
+Regeln, Fahrzeugklasse und Originalquellen vor der Fahrt kontrollieren.
+
+Frankreich, Spanien, Portugal und Italien enthalten nun einen
+**Bip&Go-Mautbox**-Hinweis. Bereits gespeicherte eigene Mautangaben werden
+nicht überschrieben; der Hinweis wird ggf. ergänzend angezeigt.
+Motorrad-Nutzung, Länder-/Vertragsfreischaltung, Montage, Spurwahl und
+örtliche Fahrzeugklassen beim Anbieter prüfen. Die französische Klasse 5
+gilt nicht pauschal in anderen Ländern. Offizielle Einstiege:
+[Bip&Go für Motorräder](https://www.bipandgo.com/de/neuigkeiten/mautbox-motorraeder)
+und [Bip&Go-Spurwahl](https://www.bipandgo.com/de/hilfe/elektronische-maut-entdecken/welche-fahrspur).
+
+## Offline-Skizze, Tour-Taktung & OSM-POIs (Meilenstein 5B)
+
+**Kartenmodus → Automatisch** schaltet ohne Netz oder bei Kachelfehlern auf
+eine vollständig lokal berechnete SVG-Skizze. **Offline-Skizze** erzwingt sie,
+**Online-Karte** erlaubt einen bewussten Versuch mit Leaflet trotz
+Kachelfehlern. Es werden keine Kacheln heruntergeladen oder offline
+gespeichert. Die Skizze enthält nummerierte Ziele mit Maps-Links, verfügbare
+Unterkunfts-GPS-Punkte (H), separate GPX-Segmente und den aktiven GPS-Standort.
+Nord ist oben, der Maßstab gilt näherungsweise in Kartenmitte. Die lokale
+Projektion berücksichtigt den Datumsmeridian, ist aber keine Straßenkarte
+und bei sehr großen Gebieten / Polnähe verzerrt. Die Legende ist auch ohne
+präzises Antippen eines SVG-Markers nutzbar.
+
+Im **Etappen-Planer → Tour-Taktung & OSM-Stopps** gelten pro Etappe
+standardmäßig **10:00 Kaffee / 12:00 Mittag / 14:00 Nachmittag**,
+Wunsch-Ankunft **18:00** und Abend-Tankstopp **an**.
+Änderungen mit **Tagesregeln speichern** sichern; Undo und V4-Backup sind
+integriert. `Stage.dayRules` ist optional und nicht indiziert, deshalb
+ist keine neue Datenbankversion nötig. Bestehende Etappen verwenden die
+Defaults ohne Datenänderung.
+
+Ankerpositionen verwenden Abfahrt, geplante Kilometer, Durchschnitt und
+vorhandene Verweildauern. Ohne GPX sind gültige GPS-Koordinaten beider
+Unterkünfte nötig. Auf GPX werden geordnete Stopps näherungsweise projiziert;
+bei mehr als 5 km Abstand werden keine Pausenkoordinaten erfunden.
+Segmentlücken werden nicht verbunden und enthalten keine zusätzliche
+Fahrzeit. Vor Abfahrt / nach Ankunft sowie für Ruhe-/Fährtage
+werden keine Straßen-Pausenpositionen vorgeschlagen.
+Die Ankunftsprüfung umfasst keine Grenzen, Staus, Zeitzonenwechsel oder
+Fährdauer. **Anker fügen selbst keine zusätzliche Pause hinzu.**
+
+**Pausen-POIs in OSM suchen** fragt Cafés, Restaurants, Fast Food,
+Aussichtspunkte und Attraktionen ab; **Tankstellen in OSM suchen** sucht
+um die GPS-Position der Ziel-Unterkunft. Umkreis wahlweise 5 oder 10 km,
+Luftlinie, keine Fahrstrecke. Nur nach Klick wird
+`https://overpass-api.de/api/interpreter` ohne Key kontaktiert, als
+Form-POST mit 20 Sekunden Abfragelimit / 30 Sekunden Client-Timeout.
+Keine automatischen Abrufe, Wiederholungen oder Alternativserver.
+Suchzentrum, Radius, Typ und IP-Adresse gehen an den öffentlichen geteilten
+Dienst; bitte sparsam verwenden. Abbruch beim Schließen / Positionswechsel.
+HTTP-Fehler, Überlastung, ungültige und unvollständige Antworten werden
+sichtbar gemeldet, ohne ältere erfolgreiche Ergebnisse als neue auszugeben.
+
+Ergebnisse zeigen vorhandene OSM-Tags zu Marke, Betreiber, Öffnungszeiten,
+Belag, Zugang und Parken. Fehlende Angaben bleiben unbekannt.
+`gravel` / `unpaved` führen zu einem Hinweis; selbst `asphalt` am POI ist
+**kein Nachweis einer asphaltierten Zufahrt**. Flächenmittelpunkte sind
+keine bestätigten Eingänge, Öffnungszeiten werden nicht als „jetzt geöffnet“
+interpretiert. **Öffnungszeiten & Straße in Google Maps prüfen** öffnet die
+exakten Koordinaten; auch diese externe Quelle selbst kontrollieren.
+
+**Als Etappenziel übernehmen** speichert Ort, OSM-Quelle und eigene
+Verweildauer atomar, passend vor dem nächsten geplanten Ziel; Abend-Tanken
+wird als letzter Stopp vor der Unterkunft eingefügt.
+Erneutes Übernehmen desselben OSM-Objekts in derselben Etappe wird abgefangen.
+Eine erfolgreiche Übernahme leert Suchtreffer bei geänderter Taktung und
+berechnet die neuen Anker, ohne erneut das Netz abzufragen.
+**Umwege und GPX werden nicht automatisch neu berechnet.** Die Etappennotiz
+erinnert daran: Kurviger / echte Route prüfen und ggf. neue GPX übernehmen.
+Nur übernommene POIs samt Infos bleiben dauerhaft offline und im Backup;
+übrige Ergebnisse bestehen nur in der geöffneten Ansicht.
+Daten: © OpenStreetMap-Mitwirkende, ODbL. Keine Vollständigkeits-,
+Öffnungs- oder Befahrbarkeitsgarantie.
+
 ## Funktionsumfang
 
 - Reise-Übersicht mit sieben Tagesetappen, drei Ländern und neun Zielen
@@ -390,7 +539,9 @@ Wartungsanleitung oder individuelle medizinische Beratung.
 - Etappendetails einschließlich Rundtour, Fähre und Ruhetag
 - Durchsuchbarer Ziele-Pool mit Kategorien und Etappenzuordnung
 - Länderinfos mit antippbaren Notrufnummern
-- Lokal bearbeitbare und explizit speicherbare Reisenotizen
+- Auto-Save für Reisenotizen, Storys und optionales Tagebuch / Prolog
+- Sitzungs-Undo für bis zu zehn Planungsaktionen mit Strg+Z
+- Offline-Hilfe und freiwilliger quellenbasierter Maut-/Vorschriften-Check
 - Vollständiger JSON-Export aller Tabellen mit Schema-Version und Exportzeit
 - Anfrage für dauerhaften Browserspeicher
 - Responsive Navigation, große Touch-Ziele, Light-/Dark-Umschalter

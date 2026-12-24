@@ -7,6 +7,8 @@ import { defaultTravelerProfile } from '../lib/travelerProfile'
 import { localCalendarDate } from '../lib/booking'
 import { Dialog, ConfirmDialog } from './Dialog'
 import { TravelerProfileFields } from './TravelerProfileForm'
+import { flushAllAutoSaves } from '../lib/autoSave'
+import { db } from '../db/database'
 
 function TripForm({ trip, catalog, onClose, onSaved }: { trip?: Trip; catalog: CountryInfo[]; onClose: () => void; onSaved: (trip: Trip) => void }) {
   const [form, setForm] = useState(() => {
@@ -49,11 +51,24 @@ function TripForm({ trip, catalog, onClose, onSaved }: { trip?: Trip; catalog: C
 }
 
 export default function TripManager({ trip, catalog, onSaved, onDeleted }: { trip?: Trip; catalog: CountryInfo[]; onSaved: (trip: Trip) => void; onDeleted: () => void }) {
-  const [editing, setEditing] = useState<'new' | 'edit' | null>(null), [deleting, setDeleting] = useState(false)
+  const [editing, setEditing] = useState<Trip | 'new' | null>(null), [deleting, setDeleting] = useState(false), [error, setError] = useState('')
+  async function openEditing(isNew: boolean) {
+    try {
+      await flushAllAutoSaves()
+      if (isNew) setEditing('new')
+      else {
+        const latest = trip ? await db.trips.get(trip.id) : undefined
+        if (!latest) throw new Error('Reise nicht mehr vorhanden.')
+        setEditing(latest)
+      }
+      setError('')
+    } catch (error) { setError(`Reiseformular konnte nicht geöffnet werden: ${String(error)}`) }
+  }
   return <div className="trip-actions">
-    <button className="button secondary small" onClick={() => setEditing('new')}><Plus size={16} aria-hidden="true" />Neue Reise anlegen</button>
-    {trip && <><button className="button secondary small" onClick={() => setEditing('edit')}><Pencil size={15} aria-hidden="true" />Reise bearbeiten</button><button className="button secondary small" onClick={() => setDeleting(true)}><Trash2 size={15} aria-hidden="true" />Reise löschen</button></>}
-    {editing && <TripForm {...(editing === 'edit' && trip ? { trip } : {})} catalog={catalog} onClose={() => setEditing(null)} onSaved={(saved) => { setEditing(null); onSaved(saved) }} />}
+    <button className="button secondary small" onClick={() => { void openEditing(true) }}><Plus size={16} aria-hidden="true" />Neue Reise anlegen</button>
+    {trip && <>    <button className="button secondary small" onClick={() => { void openEditing(false) }}><Pencil size={15} aria-hidden="true" />Reise bearbeiten</button><button className="button secondary small" onClick={() => setDeleting(true)}><Trash2 size={15} aria-hidden="true" />Reise löschen</button></>}
+    {error && <p className="notice error" role="alert">{error}</p>}
+    {editing && <TripForm {...(editing !== 'new' ? { trip: editing } : {})} catalog={catalog} onClose={() => setEditing(null)} onSaved={(saved) => { setEditing(null); onSaved(saved) }} />}
     {deleting && trip && <ConfirmDialog title="Reise endgültig löschen?" confirmLabel="Reise endgültig löschen" onClose={() => setDeleting(false)} onConfirm={async () => {
       await deleteTrip(trip.id, true); setDeleting(false); onDeleted()
     }}><p>„{trip.name}“ mit allen Etappen, Zielen, Unterkünften, Buchungen, Länderinfos, Checklisten, GPX-Spuren und Story-Entwürfen endgültig löschen?</p><p>Nur diese Reise wird atomar entfernt. Andere Reisen und der Referenzkatalog bleiben erhalten. Dies ist nur mit einem vorher exportierten JSON-Backup rückgängig zu machen. Nach der letzten Reise bleibt die App leer; eine neue Reise lässt sich jederzeit anlegen.</p></ConfirmDialog>}

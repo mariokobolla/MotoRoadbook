@@ -5,6 +5,7 @@ import { addCalendarDays, validateCuttingOptions } from './stageCutter'
 import { timeMinutes } from './sunset'
 import { object, textValue, numberValue, list, timestamp } from './validation'
 import { parseEscapeWeatherCache, parseStageWeatherCache } from './weather'
+import { parseDayRules } from './daySchedule'
 export { object, textValue, numberValue, list, timestamp } from './validation'
 
 function strings(value: unknown, label: string) { return list(value, label).map((item) => textValue(item, label, true)) }
@@ -74,7 +75,7 @@ export function parseImportedTrack(value: unknown): ImportedTrack {
   return { name: textValue(row.name, 'Spurname', true), source: choice(row.source, ['track', 'route'], 'GPX-Quelle'), segments, distanceKm, importedAt: timestamp(row.importedAt, 'GPX-Importzeit') }
 }
 
-function parseDraft(value: unknown): PolarstepsDraft {
+export function parsePolarstepsDraft(value: unknown): PolarstepsDraft {
   const row = object(value, 'Story-Entwurf')
   const result: PolarstepsDraft = {
     selectedPointIds: strings(row.selectedPointIds, 'Story-Ziele'), anecdotes: textValue(row.anecdotes, 'Anekdoten'),
@@ -115,8 +116,10 @@ export function parseStage(value: unknown): Stage {
     }
     if (ferry.ticketNumber !== undefined) result.ferry.ticketNumber = textValue(ferry.ticketNumber, 'Ticketnummer')
   }
-  if (row.polarstepsDraft !== undefined) result.polarstepsDraft = parseDraft(row.polarstepsDraft)
+  if (row.polarstepsDraft !== undefined) result.polarstepsDraft = parsePolarstepsDraft(row.polarstepsDraft)
   if (row.weatherCache !== undefined) result.weatherCache = parseStageWeatherCache(row.weatherCache)
+  if (row.dayNotes !== undefined) result.dayNotes = textValue(row.dayNotes, 'Unterwegs-Notiz')
+  if (row.dayRules !== undefined) result.dayRules = parseDayRules(row.dayRules)
   if (row.importedTrack !== undefined) {
     result.importedTrack = parseImportedTrack(row.importedTrack)
     if (Math.abs(result.estimatedDistanceKm - result.importedTrack.distanceKm) > Math.max(1e-8, result.importedTrack.distanceKm * 1e-10)) throw new Error('Die Etappen-Kilometer passen nicht zur gespeicherten GPX-Distanz.')
@@ -155,6 +158,21 @@ export function parseTrip(value: unknown): Trip {
   if (row.travelerProfile !== undefined) result.travelerProfile = parseTravelerProfile(row.travelerProfile)
   if (row.emergencyNotes !== undefined) result.emergencyNotes = textValue(row.emergencyNotes, 'Notfallnotizen')
   if (row.escapeWeatherCache !== undefined) result.escapeWeatherCache = parseEscapeWeatherCache(row.escapeWeatherCache)
+  if (row.journalEntries !== undefined) {
+    result.journalEntries = list(row.journalEntries, 'Planungs-Log').map((value) => {
+      const entry = object(value, 'Logeintrag')
+      return { id: textValue(entry.id, 'Log-ID', true), date: date(entry.date, 'Logdatum'), text: textValue(entry.text, 'Logtext', true), source: choice(entry.source, ['manual', 'automatic'], 'Logquelle') }
+    })
+    if (new Set(result.journalEntries.map((entry) => entry.id)).size !== result.journalEntries.length) throw new Error('Planungs-Log enthält doppelte IDs.')
+  }
+  if (row.logPlanningChanges !== undefined) {
+    if (typeof row.logPlanningChanges !== 'boolean') throw new Error('Automatisches Planungs-Log muss true oder false sein.')
+    result.logPlanningChanges = row.logPlanningChanges
+  }
+  if (row.prologDraft !== undefined) {
+    const draft = object(row.prologDraft, 'Prolog-Entwurf')
+    result.prologDraft = { title: textValue(draft.title, 'Prolog-Titel'), text: textValue(draft.text, 'Prolog-Text') }
+  }
   return result
 }
 

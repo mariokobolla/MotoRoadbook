@@ -4,8 +4,8 @@ import {
   Clock3, ExternalLink, Flag, Globe2, MapPin, Mountain, Route, Save, Search,
   Pencil, Plus, Printer, ShieldCheck, Ship, Sparkles, StickyNote, Sunset, Trash2, TriangleAlert,
 } from 'lucide-react'
-import { createBackup, db } from '../db/database'
-import { canonicalCountryCode, creditCardPlanningNote } from '../db/countries'
+import { createBackup } from '../db/database'
+import { bipAndGoNote, canonicalCountryCode, creditCardPlanningNote } from '../db/countries'
 import { bookingStatusLabels, categoryLabels, drivingMinutes, formatDate, formatKm, formatMinutes, stageLabels, stagePoints } from '../lib/format'
 import { checkSunset, formatArrivalTime } from '../lib/sunset'
 import type { Accommodation, CountryInfo, Routepoint, RoutepointCategory, Stage, Trip } from '../types/tour'
@@ -22,12 +22,18 @@ import { BookingSearch } from './BookingSearch'
 import type { GuardianPosition } from '../lib/tourGuardian'
 import { stageWeatherLocation } from '../lib/weather'
 import { WeatherLinks } from './WeatherLinks'
+import { useAutoSavedValue } from '../hooks/useAutoSavedValue'
+import { saveNotebookField } from '../db/notebook'
+import { AutoSaveStatus } from './AutoSaveStatus'
 
 const RouteMap = lazy(() => import('./RouteMap'))
 const KmlExchange = lazy(() => import('./KmlExchange'))
 const StageRouteActions = lazy(() => import('./StageRouteActions'))
 const StageWeather = lazy(() => import('./StageWeather'))
 const IdeaImporter = lazy(() => import('./IdeaImporter').then((module) => ({ default: module.IdeaImporter })))
+const JournalPanel = lazy(() => import('./JournalPanel'))
+const RegulationsCheck = lazy(() => import('./RegulationsCheck'))
+const DayPlanning = lazy(() => import('./DayPlanning'))
 
 export function ExternalLinkButton({ href, children }: { href: string; children: ReactNode }) {
   return <a className="external-link" href={href} target="_blank" rel="noopener noreferrer">{children}<ExternalLink size={14} aria-hidden="true" /></a>
@@ -57,21 +63,15 @@ export function RoutepointCard({ point, compact = false }: { point: Routepoint; 
 }
 
 function TripNotes({ trip }: { trip: Trip }) {
-  const [notes, setNotes] = useState(trip.notes)
-  const [previousNotes, setPreviousNotes] = useState(trip.notes)
+  const notes = useAutoSavedValue(trip.notes, (value, expected) => saveNotebookField(trip.id, 'notes', value, expected))
   const [message, setMessage] = useState('')
   const [saving, setSaving] = useState(false)
-  if (trip.notes !== previousNotes) {
-    setPreviousNotes(trip.notes)
-    setNotes(trip.notes)
-  }
   async function save(event: FormEvent) {
     event.preventDefault()
     setSaving(true)
     setMessage('')
     try {
-      const count = await db.trips.update(trip.id, { notes })
-      if (count !== 1) throw new Error('Die Reise wurde nicht gefunden.')
+      await notes.flush()
       setMessage('Notizen auf diesem Gerät gespeichert.')
     } catch (error) {
       setMessage(`Speichern fehlgeschlagen: ${error instanceof Error ? error.message : String(error)}`)
@@ -83,8 +83,9 @@ function TripNotes({ trip }: { trip: Trip }) {
     <form className="panel notes-panel" onSubmit={save}>
       <div className="section-title"><h2><StickyNote size={18} aria-hidden="true" />Dein Reisetagebuch beginnt hier</h2></div>
       <label htmlFor="trip-notes" className="field-label">Allgemeine Reisenotizen</label>
-      <textarea id="trip-notes" value={notes} onChange={(event) => { setNotes(event.target.value); setMessage('') }} rows={7} />
-      <div className="notes-footer"><span>Nur auf deinem Gerät</span><button className="button secondary small" disabled={saving || notes === trip.notes}><Save size={15} aria-hidden="true" />{saving ? 'Speichert …' : 'Speichern'}</button></div>
+      <textarea id="trip-notes" value={notes.value} onChange={(event) => { notes.change(event.target.value); setMessage('') }} rows={7} />
+      <div className="notes-footer"><span>Nur auf deinem Gerät</span><button className="button secondary small" disabled={saving || !notes.dirty}><Save size={15} aria-hidden="true" />{saving ? 'Speichert …' : 'Speichern'}</button></div>
+      <AutoSaveStatus state={notes.state} onRetry={() => { void notes.flush().catch(() => {}) }} onDiscard={notes.discard} />
       <p className="feedback" role="status">{message}</p>
     </form>
   )
@@ -147,6 +148,7 @@ export function Overview({ trip, stages, points, countries, onPlan, onPrint }: {
           <TripNotes trip={trip} key={trip.id} />
         </div>
       </div>
+      <Suspense fallback={<p role="status">Reisetagebuch wird geöffnet …</p>}><JournalPanel key={trip.id} trip={trip} /></Suspense>
       <section className="panel highlights-panel"><div className="section-title"><div><span className="eyebrow">DAFÜR FAHREN WIR LOS</span><h2>Kleine Stopps. Große Erinnerungen.</h2></div><MapPin size={20} className="muted" aria-hidden="true" /></div><div className="highlights-grid">{points.filter((point) => point.category === 'sight' || point.category === 'pass').slice(0, 3).map((point) => <RoutepointCard key={point.id} point={point} compact />)}</div></section>
     </>
   )
@@ -175,6 +177,7 @@ function StagePlannerContent({ trip, stages, points, accommodations, selectedId,
   const [stayMessage, setStayMessage] = useState('')
   const stage = stages.find((item) => item.id === selectedId) ?? stages[0]
   const selectedPoints = useMemo(() => stage ? stagePoints(stage, points) : [], [stage, points])
+  const selectedStays = useMemo(() => accommodations.filter((stay) => stay.id === stage?.startAccommodationId || stay.id === stage?.endAccommodationId), [accommodations, stage?.startAccommodationId, stage?.endAccommodationId])
   if (!stage) return <div className="panel empty-state">Noch keine Etappen für diese Reise vorhanden.</div>
   const driving = drivingMinutes(stage)
   const endStay = accommodations.find((stay) => stay.id === stage.endAccommodationId)
@@ -211,8 +214,9 @@ function StagePlannerContent({ trip, stages, points, accommodations, selectedId,
         </div>
         <button className="button secondary stage-story-button" onClick={() => onStory(stage.id)}><Sparkles size={17} aria-hidden="true" />Polarsteps-Story für diese Etappe</button>
         <Suspense fallback={<p role="status">Wetterkarte wird geöffnet …</p>}><StageWeather key={stage.id} stage={stage} {...(stageWeatherLocation(stage, points, accommodations) ? { location: stageWeatherLocation(stage, points, accommodations)! } : {})} /></Suspense>
+        <Suspense fallback={<p role="status">Tour-Taktung wird geöffnet …</p>}><DayPlanning key={stage.id} stage={stage} points={points} accommodations={accommodations} /></Suspense>
         <Suspense fallback={<p className="page-hint" role="status">Routen-Austausch wird geöffnet …</p>}><StageRouteActions key={stage.id} trip={trip} stage={stage} stages={stages} points={points} accommodations={accommodations} /></Suspense>
-        <Suspense fallback={<p className="page-hint" role="status">Karte wird geöffnet …</p>}><RouteMap points={selectedPoints} {...(stage.importedTrack ? { trackSegments: stage.importedTrack.segments } : {})} {...(gpsPosition ? { gpsPosition } : {})} /></Suspense>
+        <Suspense fallback={<p className="page-hint" role="status">Karte wird geöffnet …</p>}>        <RouteMap points={selectedPoints}         accommodations={selectedStays} {...(stage.importedTrack ? { trackSegments: stage.importedTrack.segments } : {})} {...(gpsPosition ? { gpsPosition } : {})} /></Suspense>
         <div className="stays-grid">
           {([
             ['Start-Unterkunft', stage.startAccommodationId, 'startAccommodationId'],
@@ -226,12 +230,13 @@ function StagePlannerContent({ trip, stages, points, accommodations, selectedId,
         <BookingSearch key={`${stage.id}-${bookingDestination}`} destination={bookingDestination} stageDate={stage.date} />
         {stage.ferry && <div className="ferry-card"><h3><Ship size={19} aria-hidden="true" />{stage.ferry.route}</h3><p>{stage.ferry.operator}</p><dl><div><dt>Check-in</dt><dd>{stage.ferry.checkInTime ?? 'Offen'}</dd></div><div><dt>Abfahrt</dt><dd>{stage.ferry.departureTime ?? 'Offen'}</dd></div><div><dt>Ticket-Nr.</dt><dd>{stage.ferry.ticketNumber ?? 'Noch kein Ticket'}</dd></div></dl><p>{stage.ferry.notes}</p></div>}
         <h3 className="subheading">Unterwegs entdecken <span>{selectedPoints.length}</span></h3>
+        <Suspense fallback={<p role="status">Unterwegs-Notizen werden geöffnet …</p>}><JournalPanel key={trip.id} trip={trip} stage={stage} /></Suspense>
         <div className="stage-points">{selectedPoints.map((point) => <RoutepointCard point={point} key={point.id} />)}</div>
         {!selectedPoints.length && <p className="empty-state">{stage.type === 'rest' ? 'Heute ist Platz für Nichtstun. Keine Stopps geplant.' : 'Noch keine Ziele zugeordnet.'}</p>}
         <div className="stage-note"><StickyNote size={18} aria-hidden="true" /><p>{stage.notes || 'Noch keine Etappennotizen.'}</p></div>
         {stage.kurvigerUrl && <ExternalLinkButton href={stage.kurvigerUrl}>Route in Kurviger öffnen</ExternalLinkButton>}
       </section>
-    </div>{editingStay && <AccommodationForm tripId={trip.id} stageId={stage.id} field={editingStay.field} {...(editingStay.stay ? { stay: editingStay.stay } : {})} onClose={() => setEditingStay(null)} onSaved={() => { setEditingStay(null); setStayMessage('Unterkunft und Zuordnung auf diesem Gerät gespeichert.') }} />}</>
+    </div>{editingStay && <AccommodationForm tripId={trip.id} stageId={stage.id} field={editingStay.field} {...(editingStay.stay ? { stay: editingStay.stay } : {})} onClose={() => setEditingStay(null)} onSaved={(deleted) => { setEditingStay(null); setStayMessage(deleted ? 'Unterkunft und alle Zuordnungen gelöscht. Rückgängig ist in dieser Sitzung möglich.' : 'Unterkunft und Zuordnung auf diesem Gerät gespeichert.') }} />}</>
   )
 }
 
@@ -282,6 +287,7 @@ export function CountryInfos({ countries, references }: { countries: CountryInfo
 }
 
 function CountryInfoCard({ country }: { country: CountryInfo }) {
+  const [checking, setChecking] = useState(false)
   return <section className="panel country-panel">
         <div className="section-title"><h2><span className="country-code">{country.countryCode}</span>{country.country}</h2>{country.foreignOfficeUrl ? <ExternalLinkButton href={country.foreignOfficeUrl}>Auswärtiges Amt</ExternalLinkButton> : <span className="muted text-sm">Reisehinweise-Link noch ergänzen.</span>}</div>
         <div className={`notice ${country.roamingZone === 'WZ3_EXPENSIVE' ? 'roaming-warning' : ''}`}><TriangleAlert size={18} aria-hidden="true" /><div><strong>{country.roamingZone === 'WZ3_EXPENSIVE' ? 'Nicht-EU · potenziell teures Roaming (Warnzone)' : country.roamingZone === 'WZ1_EU' ? 'EU / EWR · Roaming nach Tarif prüfen' : 'Roamingzone noch ungeklärt'}</strong><p>{country.roamingWarning}</p><SpeakButton text={`${country.country}. ${country.roamingWarning}`} label={`Roaming-Warnung ${country.country}`} /></div></div>
@@ -297,6 +303,9 @@ function CountryInfoCard({ country }: { country: CountryInfo }) {
         ].map(([label, text]) => <div key={label}><h3>{label}</h3><p>{text}</p></div>)}</div>
         <div className="emergency-numbers"><strong>Notruf</strong>{country.emergencyNumbers.length ? country.emergencyNumbers.map((emergency) => <a key={`${emergency.label}-${emergency.number}`} href={`tel:${emergency.number}`}>{emergency.label}<strong>{emergency.number}</strong></a>) : <span>Lokale Notrufnummern vor Abreise recherchieren.</span>}</div>
         <p className="country-note">{country.notes}</p>
+        {bipAndGoNote(country.countryCode) && !country.tollMotorcycle.includes('Bip&Go') && <p className="notice">{bipAndGoNote(country.countryCode)}</p>}
+        <button className="button secondary" aria-expanded={checking} onClick={() => setChecking(!checking)}>Aktuelle Maut & Vorschriften prüfen</button>
+        {checking && <Suspense fallback={<p role="status">Prüfwerkzeug wird geöffnet …</p>}><RegulationsCheck country={country} /></Suspense>}
       </section>
 }
 

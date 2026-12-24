@@ -11,6 +11,9 @@ export const creditCardPlanningNote = 'Ungeprüfte Planungsnotiz: Vor Abreise Kr
 const extendedSourceNote = 'Ungeprüfte Planungsnotizen, keine aktuelle Reise-, Tarif- oder Versicherungsberatung. Maut, Einreise, Notrufnummern, Kartenfreigabe und Deckung vor Abreise bei offiziellen Stellen / Anbietern bestätigen. Keine bestätigte Drillisch-Weltzonen-Zuordnung für diese Ergänzungen.'
 const planningCost = 'Kein verifizierter Preis hinterlegt. Aktuelle Motorradklasse, Strecke und Gebühren vor Abfahrt prüfen.'
 
+const bipAndGoPlanningNote = 'Bewährte Planungsoption: Bip&Go-Mautbox für Frankreich, Spanien, Portugal und Italien. Motorrad-Nutzung, Länder-/Vertragsfreischaltung und Gebühren vorab bei Bip&Go bestätigen. In Frankreich korrekte Motorradklasse (Klasse 5) und eine für Motorräder / alle Klassen geeignete Spur ohne Höhenbeschränkung wählen, nicht blind die Pkw-Spur. Befestigung, einzelne Netze und abweichende Länderklassen prüfen; keine pauschale Abdeckungs- oder Preisgarantie.'
+export function bipAndGoNote(code: string) { return ['F', 'E', 'P', 'I'].includes(canonicalCountryCode(code)) ? bipAndGoPlanningNote : undefined }
+
 interface CountryDefinition {
   code: string
   name: string
@@ -87,9 +90,9 @@ export const referenceCountries: CountryInfo[] = [...definitions, ...extendedDef
     ? 'Die Grüne Karte gilt laut Vorlage nicht im Kosovo. Lokale Grenz-Haftpflichtversicherung abschließen: Richtwert ca. 10–15 € für 15 Tage. Aktuelle Anerkennung, Preise und Deckung vorher prüfen.'
     : definition.cardNote ?? (definition.planningOnly ? 'Grüne Karte / Versicherungsnachweis und aktuelle Länderdeckung vorab beim Versicherer bestätigen lassen.' : definition.nonEu ? greenCardNote : 'Keine zusätzliche Grüne-Karte-Pflicht laut Vorlage. Versicherungsnachweis und individuelle Deckung vor Abfahrt prüfen.'),
   creditCardAndCash: creditCardPlanningNote,
-  tollMotorcycle: definition.toll,
+  tollMotorcycle: [definition.toll, bipAndGoNote(definition.code)].filter(Boolean).join(' '),
   tollCostEstimate: definition.cost,
-  tollsAndVignette: definition.toll,
+  tollsAndVignette: [definition.toll, bipAndGoNote(definition.code)].filter(Boolean).join(' '),
   entryAndDocuments: definition.entry ?? 'Gültiges Reisedokument, Führerschein und Zulassungsbescheinigung Teil I im Original mitführen. Bei fremdem Fahrzeug Nutzungsvollmacht prüfen. Aktuelle Einreiseregeln beim Auswärtigen Amt bestätigen.',
   insuranceAndAdac: 'Haftpflicht, Kasko/Diebstahl, Auslandskrankenversicherung, Rücktransport und ADAC-/Schutzbrief-Länderdeckung individuell bestätigen lassen.',
   emergencyNumbers: definition.emergencyNumbers ?? (definition.code === 'BIH'
