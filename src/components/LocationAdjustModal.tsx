@@ -5,17 +5,26 @@ import type { Routepoint } from '../types/tour'
 import { haversineKm, mapsCheckUrl, validCoordinates, type Coordinates } from '../lib/geo'
 import { formatKm } from '../lib/format'
 import { buildPoiMapsSearchUrl, describeOsmPoi, fetchOverpassPois, osmPoiUrl, type OsmPoi } from '../lib/overpass'
+import { fetchFastPois, fromOverpassPoi, type PoiSearchResult } from '../lib/poiSearch'
 import { tileSources } from '../lib/mapTiles'
 import { saveRoutepointPosition } from '../db/planning'
 import { useOnlineStatus } from '../hooks/useOnlineStatus'
 import { Dialog } from './Dialog'
 import { SmartGpsInput } from './SmartGpsInput'
 
-const noPois: OsmPoi[] = []
+const noPois: PoiSearchResult[] = []
+
+function osmDetails(poi: PoiSearchResult): OsmPoi | undefined {
+  if (poi.source !== 'overpass' || !poi.sourceUrl) return undefined
+  const parts = new URL(poi.sourceUrl).pathname.split('/')
+  const type = parts[1], id = Number(parts[2])
+  if ((type !== 'node' && type !== 'way' && type !== 'relation') || !Number.isSafeInteger(id) || id <= 0) return undefined
+  return { ...poi, id, type, osmValue: poi.osmValue ?? 'POI' }
+}
 
 function AdjustmentMap({ original, position, pois, disabled, online, onPosition, onPoi, onApplyPoi }: {
-  original: Coordinates; position: Coordinates; pois: OsmPoi[]; disabled: boolean; online: boolean
-  onPosition: (position: Coordinates) => void; onPoi: (poi: OsmPoi) => void; onApplyPoi: (poi: OsmPoi) => void
+  original: Coordinates; position: Coordinates; pois: PoiSearchResult[]; disabled: boolean; online: boolean
+  onPosition: (position: Coordinates) => void; onPoi: (poi: PoiSearchResult) => void; onApplyPoi: (poi: PoiSearchResult) => void
 }) {
   const [initial] = useState(position)
   const container = useRef<HTMLDivElement>(null), map = useRef<L.Map | null>(null)
@@ -61,7 +70,7 @@ function AdjustmentMap({ original, position, pois, disabled, online, onPosition,
       button.addEventListener('click', () => { if (!blocked.current) { onApplyPoi(poi); map.current?.closePopup() } })
       popup.append(title, document.createElement('br'), button)
       L.marker([poi.lat, poi.lon], {
-        title: `POI: ${poi.name}`, alt: `POI: ${poi.name}`, bubblingMouseEvents: false,
+        title: `${poi.source}: ${poi.name}`, alt: `${poi.source}: ${poi.name}`, bubblingMouseEvents: false,
         icon: L.divIcon({ className: 'adjust-poi-marker', html: '<span>POI</span>', iconSize: [44, 44], iconAnchor: [22, 22] }),
       }).bindTooltip(label).bindPopup(popup).on('click', () => { if (!blocked.current) onPoi(poi) }).addTo(group)
     }
@@ -92,8 +101,9 @@ export default function LocationAdjustModal({ point, onClose, onSaved }: { point
   const [gpsValid, setGpsValid] = useState(true)
   const [searching, setSearching] = useState(false), [searchError, setSearchError] = useState('')
   const [searchCenter, setSearchCenter] = useState<Coordinates | null>(null)
-  const [result, setResult] = useState<(Awaited<ReturnType<typeof fetchOverpassPois>> & { center: Coordinates }) | null>(null)
-  const [selectedPoi, setSelectedPoi] = useState<OsmPoi | null>(null), [appliedPoi, setAppliedPoi] = useState<OsmPoi | null>(null)
+  const [source, setSource] = useState<'fast' | 'overpass' | 'maps'>('fast')
+  const [result, setResult] = useState<{ pois: PoiSearchResult[]; fetchedAt: string; label: string; endpoint?: string; center: Coordinates } | null>(null)
+  const [selectedPoi, setSelectedPoi] = useState<PoiSearchResult | null>(null), [appliedPoi, setAppliedPoi] = useState<PoiSearchResult | null>(null)
   const [includeDetails, setIncludeDetails] = useState(false), [preview, setPreview] = useState<Coordinates | null>(null)
   const request = useRef<AbortController | null>(null)
   const online = useOnlineStatus(), valid = validCoordinates(position)
@@ -101,7 +111,7 @@ export default function LocationAdjustModal({ point, onClose, onSaved }: { point
     if (!validCoordinates(value)) { setError('Ungültige GPS-Position. Breitengrad −90 bis 90, Längengrad −180 bis 180 erforderlich.'); return }
     setPosition(value); setAppliedPoi(null); setIncludeDetails(false); setError('')
   }, [])
-  const applyPoi = useCallback((poi: OsmPoi) => {
+  const applyPoi = useCallback((poi: PoiSearchResult) => {
     changePosition({ lat: poi.lat, lon: poi.lon }); setSelectedPoi(poi); setAppliedPoi(poi)
   }, [changePosition])
   useEffect(() => () => request.current?.abort(), [])
@@ -114,14 +124,20 @@ export default function LocationAdjustModal({ point, onClose, onSaved }: { point
     setSearchCenter(center)
     setSearching(true)
     try {
-      const loaded = await fetchOverpassPois(center, 2, 'snap', controller.signal)
-      if (!controller.signal.aborted) { setResult({ ...loaded, center }); setSelectedPoi(null) }
+      if (source === 'fast') {
+        const loaded = await fetchFastPois(center, 'snap', controller.signal)
+        if (!controller.signal.aborted) { setResult({ ...loaded, label: 'Photon + Wikipedia', center }); setSelectedPoi(null) }
+      } else {
+        const loaded = await fetchOverpassPois(center, 2, 'snap', controller.signal)
+        if (!controller.signal.aborted) { setResult({ ...loaded, pois: loaded.pois.map((poi) => fromOverpassPoi(poi, center)), label: 'Overpass', center }); setSelectedPoi(null) }
+      }
     } catch (error) { if (!controller.signal.aborted) setSearchError(`POI-Suche fehlgeschlagen: ${String(error)}. Vorherige Treffer bleiben unverändert.`) } finally { if (!controller.signal.aborted) setSearching(false) }
   }
   async function save() {
     setBusy(true); setError('')
     try {
-      const note = includeDetails && appliedPoi ? `${describeOsmPoi(appliedPoi)}\nOSM-Quelle: ${osmPoiUrl(appliedPoi)}` : ''
+      const osmPoi = appliedPoi ? osmDetails(appliedPoi) : undefined
+      const note = includeDetails && appliedPoi && osmPoi ? `${describeOsmPoi(osmPoi)}\nOSM-Quelle: ${osmPoiUrl(osmPoi)}` : ''
       await saveRoutepointPosition(original, position, note)
       onSaved()
     } catch (error) { setError(error instanceof Error ? error.message : String(error)) } finally { setBusy(false) }
@@ -137,16 +153,17 @@ export default function LocationAdjustModal({ point, onClose, onSaved }: { point
         <SmartGpsInput disabled={busy} onCoordinates={changePosition} onValidityChange={setGpsValid} />
         {valid && <a className="external-link" target="_blank" rel="noopener noreferrer" href={mapsCheckUrl(position)}>Neue Position in Google Maps prüfen</a>}
         <section aria-label="POI-Snap"><h3>Umkreis-POI-Snap</h3>
-          <p>Nur der Suchklick überträgt die aktuelle neue Position, 2 km Radius, POI-Arten und IP-Adresse zuerst an overpass.private.coffee, bei Zeitlimit / HTTP 5xx einmal an overpass-api.de (je maximal 15 Sekunden). Kein Key oder Hintergrundabruf. Maximal 25 Node-/Way-Treffer, nicht garantiert die nächsten.</p>
-          <button type="button" className="button secondary" disabled={!online || !valid || searching} onClick={() => { void search() }}>{searching ? 'POIs werden gesucht …' : 'POIs im Umkreis suchen (2 km)'}</button>
+          <label className="story-field">Suchquelle<select aria-label="POI-Quelle" value={source} disabled={searching} onChange={(event) => setSource(event.target.value as typeof source)}><option value="fast">Schnellsuche (Photon + Wiki)</option><option value="overpass">Detail-Tags (Overpass)</option><option value="maps">Google Maps öffnen</option></select></label>
+          <p>Nur nach Klick werden Suchkoordinate und IP an die gewählte Quelle übertragen. Schnellsuche fragt Photon und Wikipedia GeoSearch parallel ab; Overpass ergänzt Tags wie Öffnungszeiten, Parkplatz und Belag. Kein Key und keine Hintergrundabfragen.</p>
+          {source === 'maps' ? <a className="button secondary" target="_blank" rel="noopener noreferrer" href={buildPoiMapsSearchUrl(position, 'snap')}>Google Maps öffnen</a> : <button type="button" className="button secondary" disabled={!online || !valid || searching} onClick={() => { void search() }}>{searching ? 'POIs werden gesucht …' : source === 'fast' ? 'Schnellsuche starten' : 'Detail-Tags (2 km) suchen'}</button>}
           {searchError && <p className="notice error" role="alert">{searchError} {validCoordinates(searchCenter ?? position) && <a className="external-link" target="_blank" rel="noopener noreferrer" href={buildPoiMapsSearchUrl(searchCenter ?? position, 'snap')}>Stattdessen in Google Maps suchen</a>}</p>}
-          {result && <><p role="status">{result.pois.length} Treffer · {new URL(result.endpoint).hostname} · Suchzentrum {result.center.lat}, {result.center.lon} · Abruf {new Date(result.fetchedAt).toLocaleString('de-DE')}. Bei Positionsänderung bitte bewusst neu suchen.</p>
-            {!result.pois.length && <p>Keine passenden OSM-Einträge gefunden. Das beweist nicht, dass es vor Ort keine POIs gibt.</p>}
-            <ul className="adjust-poi-list">{result.pois.map((poi) => <li key={`${poi.type}-${poi.id}`}><button type="button" className="button secondary small" onClick={() => setSelectedPoi(poi)} aria-pressed={selectedPoi?.type === poi.type && selectedPoi.id === poi.id}>{poi.name} · {poi.osmValue}</button></li>)}</ul>
+          {result && <><p role="status">{result.pois.length} Treffer · {result.label}{result.endpoint ? ` · ${new URL(result.endpoint).hostname}` : ''} · Suchzentrum {result.center.lat}, {result.center.lon} · Abruf {new Date(result.fetchedAt).toLocaleString('de-DE')}. Bei Positionsänderung bitte bewusst neu suchen.</p>
+            {!result.pois.length && <p>Keine passenden POIs gefunden. Das beweist nicht, dass es vor Ort keine Angebote gibt.</p>}
+            <ul className="adjust-poi-list">{result.pois.map((poi) => <li key={`${poi.source}-${poi.id}`}><button type="button" className="button secondary small" onClick={() => setSelectedPoi(poi)} aria-pressed={selectedPoi?.source === poi.source && selectedPoi.id === poi.id}>{poi.name} · {poi.distanceKm.toFixed(1)} km · {poi.osmValue ?? poi.source}</button></li>)}</ul>
           </>}
-          {selectedPoi && <div className="selected-poi"><h4>Ausgewählter POI: {selectedPoi.name}</h4><p>{selectedPoi.lat}, {selectedPoi.lon}</p><p className="poi-description">{describeOsmPoi(selectedPoi)}</p><a className="external-link" href={osmPoiUrl(selectedPoi)} target="_blank" rel="noopener noreferrer">OSM-Quelle</a><button type="button" className="button secondary" onClick={() => applyPoi(selectedPoi)}>Koordinaten auf diesen POI setzen</button></div>}
-          {appliedPoi && <label className="story-consent"><input type="checkbox" checked={includeDetails} onChange={(event) => setIncludeDetails(event.target.checked)} /><span>Hinweise / Öffnungszeiten und OSM-Quelle von „{appliedPoi.name}“ an die Beschreibung anhängen</span></label>}
-          <p className="page-hint">OSM © OpenStreetMap-Mitwirkende (ODbL). Parkplätze / Flächen werden als Mittelpunkt geliefert, nicht als bestätigte Einfahrt. Kein automatisches Straßen-Snapping; Zufahrt, Befahrbarkeit und Öffnungszeiten bleiben ungeprüft.</p>
+          {selectedPoi && <div className="selected-poi"><h4>Ausgewählter POI: {selectedPoi.name}</h4><p>{selectedPoi.lat}, {selectedPoi.lon} · {selectedPoi.distanceKm.toFixed(1)} km Luftlinie</p>{osmDetails(selectedPoi) && <p className="poi-description">{describeOsmPoi(osmDetails(selectedPoi)!)}</p>}{selectedPoi.sourceUrl && <a className="external-link" href={selectedPoi.sourceUrl} target="_blank" rel="noopener noreferrer">{selectedPoi.source === 'wikipedia' ? 'Wikipedia-Artikel' : 'OpenStreetMap-Quelle'}</a>}<button type="button" className="button secondary" onClick={() => applyPoi(selectedPoi)}>Koordinaten auf diesen POI setzen</button></div>}
+          {appliedPoi?.source === 'overpass' && <label className="story-consent"><input type="checkbox" checked={includeDetails} onChange={(event) => setIncludeDetails(event.target.checked)} /><span>Hinweise / Öffnungszeiten und OSM-Quelle von „{appliedPoi.name}“ an die Beschreibung anhängen</span></label>}
+          <p className="page-hint">Photon und Wikipedia verlinken Ortsdaten / Artikel; Overpass-Tags können unvollständig oder veraltet sein. Keine Quelle bestätigt Einfahrt, Zufahrtsstraße oder aktuelle Öffnungszeiten.</p>
         </section>
         <details onToggle={(event) => { if (!event.currentTarget.open) setPreview(null) }}><summary>Google Maps Satellit/Karte als Vorschau laden (online)</summary>
           <p>Erst der folgende Klick lädt Inhalte von Google und überträgt Koordinaten / IP-Adresse. Inoffizielle Embed-URL, keine Funktionsgarantie; nur zur visuellen Orientierung. Koordinaten bei Bedarf in Google Maps per Rechtsklick kopieren und oben einfügen. Änderungen oben werden nicht automatisch an Google gesendet.</p>

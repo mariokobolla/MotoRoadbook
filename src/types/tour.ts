@@ -105,6 +105,10 @@ export interface CountryInfo {
   foreignOfficeUrl: string
   notes: string
   creditCardAndCash?: string
+  countryCheck?: {
+    checkedAt: string
+    sources: { title: string; url: string }[]
+  }
 }
 
 export type StageType = 'tour' | 'ferry' | 'rest' | 'roundtrip'

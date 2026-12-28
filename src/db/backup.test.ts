@@ -164,7 +164,7 @@ describe('single trip version files and archive index', () => {
     expect(addedStages.every((stage) => [stage.startAccommodationId, stage.endAccommodationId].every((id) => id === undefined || addedStays.some((stay) => stay.id === id)))).toBe(true)
     const sourceStoryStage = sourceFile.data.stages.find((stage) => stage.polarstepsDraft)
     const importedStoryStage = addedStages.find((stage) => stage.title === sourceStoryStage?.title)
-    expect(importedStoryStage?.polarstepsDraft?.selectedPointIds).toHaveLength(sourceStoryStage?.polarstepsDraft?.selectedPointIds.length)
+    expect(importedStoryStage?.polarstepsDraft?.selectedPointIds).toHaveLength(sourceStoryStage?.polarstepsDraft?.selectedPointIds.length ?? 0)
     expect(importedStoryStage?.polarstepsDraft?.selectedPointIds.every((id) => addedPoints.some((point) => point.id === id))).toBe(true)
     const chain = imported.pearlChain!
     const route = Object.values(chain.streetRouting!.routes)[0]!

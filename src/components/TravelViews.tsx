@@ -1,4 +1,4 @@
-import { lazy, Suspense, useMemo, useState, type FormEvent, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import {
   ArrowDownToLine, ArrowRight, BedDouble, CalendarDays, Check, ChevronRight, ClipboardPaste,
   Clock3, ExternalLink, Flag, Globe2, MapPin, Mountain, Route, Save, Search,
@@ -30,6 +30,13 @@ import { parseCoordinateInput, coordinateInputError } from '../lib/gpsParse'
 import { saveAccommodation } from '../db/transfers'
 import { createTripFile } from '../db/backup'
 import { tripFileName } from '../lib/tripFiles'
+import { readApiKey } from '../lib/settings'
+import { buildRegulationsPrompt } from '../lib/regulations'
+import { generateGeminiCountryCheck } from '../lib/gemini'
+import { saveCountryCheck } from '../db/regulations'
+import type { CountryCheckResult } from '../lib/countryCheck'
+import { CountryCheckActions } from './CountryCheckActions'
+import { useOnlineStatus } from '../hooks/useOnlineStatus'
 
 const RouteMap = lazy(() => import('./RouteMap'))
 const KmlExchange = lazy(() => import('./KmlExchange'))
@@ -37,7 +44,6 @@ const StageRouteActions = lazy(() => import('./StageRouteActions'))
 const StageWeather = lazy(() => import('./StageWeather'))
 const IdeaImporter = lazy(() => import('./IdeaImporter').then((module) => ({ default: module.IdeaImporter })))
 const JournalPanel = lazy(() => import('./JournalPanel'))
-const RegulationsCheck = lazy(() => import('./RegulationsCheck'))
 const DayPlanning = lazy(() => import('./DayPlanning'))
 
 export function ExternalLinkButton({ href, children }: { href: string; children: ReactNode }) {
@@ -328,18 +334,77 @@ export function RoutepointPool({ tripId, tripName, points, stages }: { tripId: s
 
 export function CountryInfos({ countries, references }: { countries: CountryInfo[]; references: CountryInfo[] }) {
   const extraCountries = references.filter((reference) => !countries.some((country) => canonicalCountryCode(country.countryCode) === reference.countryCode))
+  const [settings] = useState(readApiKey)
+  const [consent, setConsent] = useState(false)
+  const [progress, setProgress] = useState<{ done: number; total: number; running: boolean } | null>(null)
+  const [batchResults, setBatchResults] = useState<Record<string, CountryCheckResult>>({})
+  const [batchErrors, setBatchErrors] = useState<Record<string, string>>({})
+  const online = useOnlineStatus()
+  const request = useRef<AbortController | null>(null)
+  useEffect(() => () => request.current?.abort(), [])
+  const canDirect = Boolean(settings.key && consent && online)
+
+  async function checkAllCountries() {
+    if (!settings.key || !consent || !online || progress?.running || !countries.length) return
+    const controller = new AbortController()
+    request.current = controller
+    setBatchResults({})
+    setBatchErrors({})
+    setProgress({ done: 0, total: countries.length, running: true })
+    try {
+      for (let index = 0; index < countries.length; index++) {
+        const country = countries[index]!
+        controller.signal.throwIfAborted()
+        try {
+          const result = await generateGeminiCountryCheck(buildRegulationsPrompt(country), country.country, settings.key, controller.signal)
+          if (!controller.signal.aborted) setBatchResults((previous) => ({ ...previous, [country.id]: result }))
+        } catch (error) {
+          if (controller.signal.aborted) break
+          setBatchErrors((previous) => ({ ...previous, [country.id]: error instanceof Error ? error.message : String(error) }))
+        }
+        setProgress({ done: index + 1, total: countries.length, running: true })
+        if (index + 1 < countries.length && !controller.signal.aborted) {
+          await new Promise<void>((resolve) => window.setTimeout(resolve, 700))
+        }
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) setBatchErrors((previous) => ({ ...previous, __batch: error instanceof Error ? error.message : String(error) }))
+    } finally {
+      setProgress((current) => current ? { ...current, running: false } : current)
+    }
+  }
+
+  async function applyCheck(country: CountryInfo, result: CountryCheckResult) {
+    await saveCountryCheck(country, result)
+    setBatchResults((previous) => { const updated = { ...previous }; delete updated[country.id]; return updated })
+  }
+
   return (
     <div className="space-y-5">
       <div className="notice"><TriangleAlert size={20} aria-hidden="true" /><p>Ungeprüfte Planungshilfe, keine verbindliche Reiseberatung. Balkan-/Baltikum-Angaben stammen aus der Reisevorlage (September 2026, Tarifstand Mai 2026); Katalog-Ergänzungen sind konservative Notizen ohne bestätigte Anbieter-Weltzonen. Insbesondere 12 €/MB, Mautpreise, Einreise, Notrufnummern und Versicherungsnachweise vor Abfahrt offiziell bestätigen.</p></div>
-      {countries.map((country) => <CountryInfoCard country={country} key={country.id} />)}
+      <section className="panel country-batch-check">
+        <h2>Aktuelle Länderprüfung</h2>
+        <p>Der Direktabruf nutzt pro Land zuerst Google Search mit Quellenbelegen und danach einen getrennten Gemini-Aufruf für JSON. Jedes Ergebnis bleibt bis zur Vorschau und einzelnen Übernahme unverändert. Kosten und Googles Datenverarbeitung beachten.</p>
+        {settings.message && <p className="notice error" role="alert">{settings.message}</p>}
+        {settings.key && <label className="story-consent"><input type="checkbox" checked={consent} disabled={progress?.running} onChange={(event) => setConsent(event.target.checked)} /><span>Ich stimme zu, die Länder-/Motorrad-Prüfprompts ohne eigene Notizen an Gemini und Google Search zu senden. Es können API-Kosten entstehen.</span></label>}
+        {!settings.key && <p className="page-hint">Für den Direktabruf einen eigenen Gemini-Key unter Polarsteps-Story → Lokale Einstellungen hinterlegen. Kopierbarer Prompt und manuelle JSON-Eingabe funktionieren ohne Key.</p>}
+        {settings.key && consent && <button type="button" className="button primary" disabled={!online || progress?.running || !countries.length} onClick={() => { void checkAllCountries() }}>{progress?.running ? `Länder prüfen · ${progress.done} / ${progress.total}` : 'Alle aktiven Reiseländer prüfen'}</button>}
+        {progress?.running && <><progress max={progress.total} value={progress.done} aria-label="Fortschritt Länderprüfung" /><button type="button" className="button secondary small" onClick={() => request.current?.abort()}>Sammel-Check abbrechen</button></>}
+        {progress && <p className="feedback" role="status">{progress.running ? `Prüfungen abgeschlossen: ${progress.done} / ${progress.total}.` : `Sammel-Check beendet: ${progress.done} / ${progress.total}. Ergebnisse bitte einzeln prüfen und übernehmen.`}</p>}
+        {batchErrors.__batch && <p className="notice error" role="alert">{batchErrors.__batch}</p>}
+        {!online && <p className="feedback">Offline: Länderinfos und manuelle JSON-Prüfung bleiben verfügbar; Gemini benötigt Internet.</p>}
+      </section>
+      {countries.map((country) => <CountryInfoCard country={country} key={country.id} apiKey={settings.key} canDirect={canDirect} {...(batchResults[country.id] ? { batchResult: batchResults[country.id] } : {})} {...(batchErrors[country.id] ? { batchError: batchErrors[country.id] } : {})} onApply={applyCheck} />)}
       {!countries.length && <div className="panel empty-state">Für diese Reise sind noch keine Länderinfos hinterlegt.</div>}
-      {extraCountries.length > 0 && <details className="country-references"><summary>Länder-Referenz · Europa, Mittelmeer &amp; Kaukasus ({extraCountries.length})</summary><div className="space-y-5">{extraCountries.map((country) => <CountryInfoCard key={country.id} country={country} />)}</div></details>}
+      {extraCountries.length > 0 && <details className="country-references"><summary>Länder-Referenz · Europa, Mittelmeer &amp; Kaukasus ({extraCountries.length})</summary>      <div className="space-y-5">{extraCountries.map((country) => <CountryInfoCard key={country.id} country={country} apiKey={settings.key} canDirect={canDirect} onApply={applyCheck} />)}</div></details>}
     </div>
   )
 }
 
-function CountryInfoCard({ country }: { country: CountryInfo }) {
-  const [checking, setChecking] = useState(false)
+function CountryInfoCard({ country, apiKey, canDirect, batchResult, batchError, onApply }: {
+  country: CountryInfo; apiKey: string; canDirect: boolean; batchResult?: CountryCheckResult; batchError?: string
+  onApply: (country: CountryInfo, result: CountryCheckResult) => Promise<void>
+}) {
   return <section className="panel country-panel">
         <div className="section-title"><h2><span className="country-code">{country.countryCode}</span>{country.country}</h2>{country.foreignOfficeUrl ? <ExternalLinkButton href={country.foreignOfficeUrl}>Auswärtiges Amt</ExternalLinkButton> : <span className="muted text-sm">Reisehinweise-Link noch ergänzen.</span>}</div>
         <div className={`notice ${country.roamingZone === 'WZ3_EXPENSIVE' ? 'roaming-warning' : ''}`}><TriangleAlert size={18} aria-hidden="true" /><div><strong>{country.roamingZone === 'WZ3_EXPENSIVE' ? 'Nicht-EU · potenziell teures Roaming (Warnzone)' : country.roamingZone === 'WZ1_EU' ? 'EU / EWR · Roaming nach Tarif prüfen' : 'Roamingzone noch ungeklärt'}</strong><p>{country.roamingWarning}</p><SpeakButton text={`${country.country}. ${country.roamingWarning}`} label={`Roaming-Warnung ${country.country}`} /></div></div>
@@ -353,11 +418,12 @@ function CountryInfoCard({ country }: { country: CountryInfo }) {
           ['Kreditkarten-Länderfreigabe & Bargeld', country.creditCardAndCash ?? creditCardPlanningNote],
           [country.greenCardRequired === true ? 'Grüne Karte einplanen (Vorlage)' : country.greenCardRequired === false ? 'Versicherungsnachweis / Sonderregel' : 'Nachweispflicht noch ungeklärt', country.greenCardNote],
         ].map(([label, text]) => <div key={label}><h3>{label}</h3><p>{text}</p></div>)}</div>
+        <p className="page-hint">Hinweis: Die kostenlose offizielle App „Sicher Reisen“ des Auswärtigen Amts hilft auch unterwegs, wenn die Reisehinweis-Webseite wegen Mobilfunk- oder WAF-Rate-Limits gerade nicht lädt.</p>
         <div className="emergency-numbers"><strong>Notruf</strong>{country.emergencyNumbers.length ? country.emergencyNumbers.map((emergency) => <a key={`${emergency.label}-${emergency.number}`} href={`tel:${emergency.number}`}>{emergency.label}<strong>{emergency.number}</strong></a>) : <span>Lokale Notrufnummern vor Abreise recherchieren.</span>}</div>
         <p className="country-note">{country.notes}</p>
         {bipAndGoNote(country.countryCode) && !country.tollMotorcycle.includes('Bip&Go') && <p className="notice">{bipAndGoNote(country.countryCode)}</p>}
-        <button className="button secondary" aria-expanded={checking} onClick={() => setChecking(!checking)}>Aktuelle Maut & Vorschriften prüfen</button>
-        {checking && <Suspense fallback={<p role="status">Prüfwerkzeug wird geöffnet …</p>}><RegulationsCheck country={country} /></Suspense>}
+        {country.countryCheck && <section className="country-check-sources"><h3>Quellen der letzten übernommenen Prüfung</h3><p>{new Date(country.countryCheck.checkedAt).toLocaleString('de-DE')} · Abrufdatum, kein Gültigkeitsnachweis.</p><ul>{country.countryCheck.sources.map((source) => <li key={source.url}><ExternalLinkButton href={source.url}>{source.title}</ExternalLinkButton></li>)}</ul></section>}
+        <CountryCheckActions country={country} apiKey={apiKey} canDirect={canDirect} {...(batchResult ? { batchResult } : {})} {...(batchError ? { batchError } : {})} onApply={onApply} />
       </section>
 }
 

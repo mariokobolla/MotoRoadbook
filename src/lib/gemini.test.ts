@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { generateGeminiCover, generateGeminiEmergency, generateGeminiHelp, generateGeminiIdeas, generateGeminiRegulations, generateGeminiStory } from './gemini'
+import { generateGeminiCountryCheck, generateGeminiCover, generateGeminiEmergency, generateGeminiHelp, generateGeminiIdeas, generateGeminiRegulations, generateGeminiStory } from './gemini'
 import { emergencyPackageFixture } from '../test/weatherFixtures'
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers() })
 
 describe('optional Gemini generation', () => {
   it('uses explicit Google Search grounding without incompatible JSON output constraints', async () => {
@@ -17,6 +17,44 @@ describe('optional Gemini generation', () => {
     expect(body.contents[0].parts[0].text).toBe('Nur dieser Länder-Prompt')
     expect(body.generationConfig).not.toHaveProperty('responseMimeType')
     expect(body.generationConfig).not.toHaveProperty('responseSchema')
+  })
+  it('uses a grounded text-first call followed by separate schema JSON and keeps only verified source URLs', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-06-02T12:00:00.000Z'))
+    const structured = {
+      format: 'motoroadbook-country-check', checkedAt: '2026-06-02T12:00:00.000Z',
+      tollMotorcycle: 'Motorradklasse prüfen.', tollCostEstimate: 'Kosten je nach Route.',
+      entryAndDocuments: 'Ausweis mitführen.', insuranceAndAdac: 'Deckung bestätigen.',
+      creditCardAndCash: 'Zweite Karte mitnehmen.', roamingAndMobile: 'Tarif prüfen.',
+      notes: 'Keine verbindliche Beratung.', sources: [{ title: 'Gemini erfunden', url: 'https://fake.example/' }],
+    }
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ candidates: [{
+        finishReason: 'STOP', content: { parts: [{ text: 'Erste Recherche mit Quellen.' }] },
+        groundingMetadata: { groundingChunks: [{ web: { uri: 'https://www.adac.de/', title: 'ADAC' } }] },
+      }] })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(structured) }] } }] })))
+    vi.stubGlobal('fetch', fetch)
+    const result = await generateGeminiCountryCheck('Nur Länder-Prompt', 'Frankreich', 'test-placeholder')
+    expect(result).toMatchObject({ format: 'motoroadbook-country-check', checkedAt: '2026-06-02T12:00:00.000Z', sources: [{ title: 'ADAC', url: 'https://www.adac.de/' }] })
+    expect(fetch).toHaveBeenCalledTimes(2)
+    const first = JSON.parse(fetch.mock.calls[0]![1].body), second = JSON.parse(fetch.mock.calls[1]![1].body)
+    expect(first.tools).toEqual([{ google_search: {} }])
+    expect(first.contents[0].parts[0].text).toBe('Nur Länder-Prompt')
+    expect(first.generationConfig).not.toHaveProperty('responseMimeType')
+    expect(second).not.toHaveProperty('tools')
+    expect(second.generationConfig.responseMimeType).toBe('application/json')
+    expect(second.generationConfig.responseSchema.properties.sources.type).toBe('ARRAY')
+    expect(second.contents[0].parts[0].text).toContain('Erste Recherche mit Quellen.')
+    expect(second.contents[0].parts[0].text).toContain('https://www.adac.de/')
+  })
+  it('does not make the structure call when the initial web search has no grounded sources', async () => {
+    const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ candidates: [{
+      finishReason: 'STOP', content: { parts: [{ text: 'Unbelegte Antwort.' }] }, groundingMetadata: { groundingChunks: [] },
+    }] })))
+    vi.stubGlobal('fetch', fetch)
+    await expect(generateGeminiCountryCheck('Länder-Prompt', 'Frankreich', 'test-placeholder')).rejects.toThrow(/Webquellen/)
+    expect(fetch).toHaveBeenCalledOnce()
   })
   it('validates help answers and does not fall back to empty success-shaped responses', async () => {
     const fetch = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: '{"answer":"Backup manuell übertragen."}' }] } }] })))

@@ -1,11 +1,12 @@
 import { memo, useEffect, useRef, useState, type FormEvent } from 'react'
 import type { Accommodation, Routepoint, Stage } from '../types/tour'
 import { buildDaySchedule, defaultDayRules, pauseKinds, pauseLabels } from '../lib/daySchedule'
-import { buildPoiMapsSearchUrl, describeOsmPoi, fetchOverpassPois, osmPoiUrl, surfaceWarning, type PoiSearchKind } from '../lib/overpass'
-import { haversineKm, mapsCheckUrl, type Coordinates } from '../lib/geo'
+import { buildPoiMapsSearchUrl, describeOsmPoi, fetchOverpassPois, surfaceWarning, type PoiSearchKind } from '../lib/overpass'
+import { fetchFastPois, fromOverpassPoi, type PoiSearchResult } from '../lib/poiSearch'
+import { mapsCheckUrl, type Coordinates } from '../lib/geo'
 import { formatKm } from '../lib/format'
 import { formatArrivalTime } from '../lib/sunset'
-import { adoptOsmPoi, saveDayRules } from '../db/dayPlanning'
+import { adoptPoi, saveDayRules } from '../db/dayPlanning'
 import { useOnlineStatus } from '../hooks/useOnlineStatus'
 
 function RulesForm({ stage, onMessage }: { stage: Stage; onMessage: (message: string) => void }) {
@@ -27,32 +28,39 @@ function PoiSearch({ stage, center, kind, beforePointId, label, onMessage }: {
 }) {
   const online = useOnlineStatus()
   const [radius, setRadius] = useState(5), [minutes, setMinutes] = useState(kind === 'fuel' ? '10' : '20')
+  const [source, setSource] = useState<'fast' | 'overpass' | 'maps'>('fast')
   const duration = minutes.trim() ? Number(minutes) : undefined
-  const [result, setResult] = useState<(Awaited<ReturnType<typeof fetchOverpassPois>> & { radius: number }) | null>(null)
+  const [result, setResult] = useState<{ pois: PoiSearchResult[]; fetchedAt: string; label: string; endpoint?: string; radius?: number } | null>(null)
   const [busy, setBusy] = useState(false), [adopting, setAdopting] = useState(false), [error, setError] = useState(''), [limit, setLimit] = useState(50)
   const request = useRef<AbortController | null>(null)
   useEffect(() => () => request.current?.abort(), [])
   async function search() {
-    if (!online || busy) { setError('Für eine neue OSM-Suche wird Internet benötigt.'); return }
+    if (!online || busy) { setError('Für eine neue POI-Suche wird Internet benötigt.'); return }
     const controller = new AbortController(); request.current = controller; setBusy(true); setError('')
     try {
-      const loaded = await fetchOverpassPois(center, radius, kind, controller.signal)
-      if (!controller.signal.aborted) { setResult({ ...loaded, radius }); setLimit(50) }
-    } catch (error) { if (!controller.signal.aborted) setError(`OSM-Suche fehlgeschlagen: ${String(error)}. Ein vorheriges Ergebnis bleibt unverändert.`) } finally { if (!controller.signal.aborted) setBusy(false) }
+      if (source === 'fast') {
+        const loaded = await fetchFastPois(center, kind, controller.signal)
+        if (!controller.signal.aborted) { setResult({ ...loaded, label: 'Photon + Wikipedia' }); setLimit(50) }
+      } else {
+        const loaded = await fetchOverpassPois(center, radius, kind, controller.signal)
+        if (!controller.signal.aborted) { setResult({ ...loaded, pois: loaded.pois.map((poi) => fromOverpassPoi(poi, center)), label: 'Overpass', radius }); setLimit(50) }
+      }
+    } catch (error) { if (!controller.signal.aborted) setError(`POI-Suche fehlgeschlagen: ${String(error)}. Ein vorheriges Ergebnis bleibt unverändert.`) } finally { if (!controller.signal.aborted) setBusy(false) }
   }
   return <section className="poi-search" aria-label={label}><h4>{label}</h4><p>Suchzentrum: {center.lat.toFixed(5)}, {center.lon.toFixed(5)} · Umkreis = Luftlinie, keine Fahrstrecke.</p>
-    <div className="day-rule-grid"><label className="story-field">Suchradius<select value={radius} disabled={busy || adopting} onChange={(event) => setRadius(Number(event.target.value))}><option value={5}>5 km</option><option value={10}>10 km</option></select></label><label className="story-field">Verweildauer bei Übernahme (Min.)<input type="number" min={0} max={1440} step={1} value={minutes} disabled={adopting}     onChange={(event) => setMinutes(event.target.value)} /></label></div>
-    <button className="button secondary" disabled={!online || busy || adopting} onClick={() => { void search() }}>{busy ? 'OSM wird abgefragt …' : kind === 'fuel' ? 'Tankstellen in OSM suchen' : 'Pausen-POIs in OSM suchen'}</button>
+    <div className="day-rule-grid"><label className="story-field">Suchquelle<select aria-label="POI-Quelle" value={source} disabled={busy || adopting} onChange={(event) => setSource(event.target.value as typeof source)}><option value="fast">Schnellsuche (Photon + Wiki)</option><option value="overpass">Detail-Tags (Overpass)</option><option value="maps">Google Maps öffnen</option></select></label>{source === 'overpass' && <label className="story-field">Suchradius<select value={radius} disabled={busy || adopting} onChange={(event) => setRadius(Number(event.target.value))}><option value={5}>5 km</option><option value={10}>10 km</option></select></label>}<label className="story-field">Verweildauer bei Übernahme (Min.)<input type="number" min={0} max={1440} step={1} value={minutes} disabled={adopting} onChange={(event) => setMinutes(event.target.value)} /></label></div>
+    {source === 'maps' ? <a className="button secondary" href={buildPoiMapsSearchUrl(center, kind)} target="_blank" rel="noopener noreferrer">Google Maps öffnen</a> : <button className="button secondary" disabled={!online || busy || adopting} onClick={() => { void search() }}>{busy ? 'POIs werden gesucht …' : source === 'fast' ? 'Schnellsuche starten' : kind === 'fuel' ? 'Tankstellen mit Detail-Tags suchen' : 'POIs mit Detail-Tags suchen'}</button>}
     {!online && <p className="feedback">Offline: keine neue Suche. Bereits übernommene Ziele und ihre OSM-Infos bleiben lokal verfügbar.</p>}
     {error && <p className="notice error" role="alert">{error} <a className="external-link" target="_blank" rel="noopener noreferrer" href={buildPoiMapsSearchUrl(center, kind)}>Stattdessen in Google Maps suchen</a></p>}
-    {result && <><p role="status">{result.pois.length} OSM-Ergebnisse (max. 25, nicht garantiert die nächsten) · {new URL(result.endpoint).hostname} · Abruf {new Date(result.fetchedAt).toLocaleString('de-DE')} · Radius {result.radius} km. Stand der OSM-Einträge ungeprüft.</p>
-      {!result.pois.length && <p>Keine passenden OSM-Einträge gefunden. Das beweist nicht, dass es vor Ort keine Angebote gibt.</p>}
-      <ul className="poi-results">{result.pois.slice(0, limit).map((poi) => <li key={`${poi.type}-${poi.id}`}><h5>{poi.name}</h5><p>{formatKm(haversineKm(center, poi))} km Luftlinie zum Suchzentrum · OSM {poi.osmValue}</p><p>Marke / Betreiber: {[poi.brand, poi.operator].filter(Boolean).join(' / ') || 'nicht hinterlegt'}</p><p>Öffnungszeiten: {poi.openingHours || 'in OSM nicht hinterlegt'} (nicht auf „jetzt geöffnet“ geprüft)</p><p className={surfaceWarning(poi.surface) ? 'poi-warning' : ''}>Belag am Objekt: {poi.surface || 'unbekannt'}{surfaceWarning(poi.surface) ? ' · Achtung, unbefestigt / Schotter möglich!' : ''} · Zufahrtsstraße ungeprüft.</p><p>Parken: {poi.parking || 'keine Angaben'} · Zugang: {poi.access || 'nicht hinterlegt'}</p>
-        <div className="point-actions"><a className="external-link" target="_blank" rel="noopener noreferrer" href={osmPoiUrl(poi)}>OSM-Quelle</a><a className="button secondary" target="_blank" rel="noopener noreferrer" href={mapsCheckUrl(poi)}>Öffnungszeiten &amp; Straße in Google Maps prüfen</a><button className="button primary" disabled={busy || adopting ||         duration === undefined || !Number.isSafeInteger(duration) || duration < 0 || duration > 1440} onClick={() => {
+    {result && <><p role="status">{result.pois.length} Treffer · {result.label}{result.endpoint ? ` · ${new URL(result.endpoint).hostname}` : ''} · Abruf {new Date(result.fetchedAt).toLocaleString('de-DE')}{result.radius ? ` · Radius ${result.radius} km` : ''}. Luftlinienentfernung, keine geprüfte Erreichbarkeit.</p>
+      {!result.pois.length && <p>Keine passenden Einträge gefunden. Das beweist nicht, dass es vor Ort keine Angebote gibt.</p>}
+      <ul className="poi-results">{result.pois.slice(0, limit).map((poi) => <li key={`${poi.source}-${poi.id}`}><h5>{poi.name}</h5><p>{formatKm(poi.distanceKm)} km Luftlinie · {poi.category === 'sight' ? 'Sehenswürdigkeit' : poi.category === 'fuel' ? 'Tankstelle' : poi.category === 'food' ? 'Gastronomie' : poi.category === 'accommodation' ? 'Unterkunft' : 'Ort'}{poi.osmValue ? ` · ${poi.osmValue}` : ''}</p>
+        {poi.source === 'overpass' && <><p>Marke / Betreiber: {[poi.brand, poi.operator].filter(Boolean).join(' / ') || 'nicht hinterlegt'}</p><p>Öffnungszeiten: {poi.openingHours || 'in OSM nicht hinterlegt'} (nicht auf „jetzt geöffnet“ geprüft)</p><p className={surfaceWarning(poi.surface) ? 'poi-warning' : ''}>Belag am Objekt: {poi.surface || 'unbekannt'}{surfaceWarning(poi.surface) ? ' · Achtung, unbefestigt / Schotter möglich!' : ''} · Zufahrtsstraße ungeprüft.</p><p>Parken: {poi.parking || 'keine Angaben'} · Zugang: {poi.access || 'nicht hinterlegt'}</p></>}
+        <div className="point-actions">{poi.sourceUrl && <a className="external-link" target="_blank" rel="noopener noreferrer" href={poi.sourceUrl}>{poi.source === 'wikipedia' ? 'Wikipedia-Artikel' : 'OpenStreetMap-Quelle'}</a>}<a className="button secondary" target="_blank" rel="noopener noreferrer" href={mapsCheckUrl(poi)}>In Google Maps prüfen</a><button className="button primary" disabled={busy || adopting || duration === undefined || !Number.isSafeInteger(duration) || duration < 0 || duration > 1440} onClick={() => {
           if (duration === undefined) { setError('Bitte eine gültige Verweildauer eingeben.'); return }
           setAdopting(true); setError('')
-          void adoptOsmPoi(stage, poi, duration, beforePointId).then(() => onMessage(`„${poi.name}“ als Etappenziel übernommen (${minutes} Min.). Reihenfolge, Zufahrt, Fahrkilometer und GPX prüfen; zusätzliche Umwege sind noch nicht eingerechnet.`)).catch((error: unknown) => setError(`Übernahme fehlgeschlagen: ${String(error)}`)).finally(() => setAdopting(false))
-        }}>Als Etappenziel übernehmen</button></div><details><summary>Gespeicherte Hintergrundinfos</summary><p className="poi-description">{describeOsmPoi(poi)}</p></details>
+          void adoptPoi(stage, poi, duration, beforePointId).then(() => onMessage(`„${poi.name}“ als Etappenziel übernommen (${minutes} Min.). Reihenfolge, Zufahrt, Fahrkilometer und GPX prüfen; zusätzliche Umwege sind noch nicht eingerechnet.`)).catch((error: unknown) => setError(`Übernahme fehlgeschlagen: ${String(error)}`)).finally(() => setAdopting(false))
+        }}>Als Etappenziel übernehmen        </button></div>        {poi.source === 'overpass' && <details><summary>Gespeicherte Hintergrundinfos</summary><p className="poi-description">{describeOsmPoi({ ...poi, id: Number(poi.id.split('-').at(-1)), type: 'node', osmValue: poi.osmValue ?? 'POI' })}</p></details>}
       </li>)}</ul>{result.pois.length > limit && <button className="button secondary" onClick={() => setLimit(limit + 50)}>Weitere Ergebnisse anzeigen ({limit} / {result.pois.length})</button>}</>}
   </section>
 }
@@ -69,6 +77,6 @@ export default memo(function DayPlanning({ stage, points, accommodations }: { st
       {schedule.anchors.map((anchor) => <div key={anchor.kind} className="pause-anchor"><h4>{anchor.time} · {pauseLabels[anchor.kind]}</h4>{anchor.atStop && <p>Zu dieser Uhrzeit bereits Aufenthalt bei „{anchor.atStop}“. Ein zusätzlich übernommener Stopp verlängert den Tag.</p>}{anchor.position ? <PoiSearch key={`${anchor.time}-${anchor.position.lat}-${anchor.position.lon}-${stage.routepointIds.join(',')}`} stage={stage} center={anchor.position} kind="pause" label={`Pausen-Suche ${anchor.time} · ${pauseLabels[anchor.kind]}`} {...(anchor.insertBeforePointId ? { beforePointId: anchor.insertBeforePointId } : {})} onMessage={setMessage} /> : <p>{anchor.reason}</p>}</div>)}
     </>}
     {rules.eveningFuelStop && (schedule.fuelPosition ? <PoiSearch key={`fuel-${schedule.fuelPosition.lat}-${schedule.fuelPosition.lon}-${stage.routepointIds.join(',')}`} stage={stage} center={schedule.fuelPosition} kind="fuel" label="Abend-Tankstopp vor Ziel-Unterkunft" onMessage={setMessage} /> : <p className="feedback">Abend-Tankstopp-Suche: Bitte gültiges GPS an der Ziel-Unterkunft hinterlegen.</p>)}
-    <p className="feedback" role="status">{message}</p><p className="page-hint">Nur ein Suchklick überträgt Suchzentrum, Radius und POI-Art sowie die IP-Adresse zuerst an overpass.private.coffee, bei Zeitlimit / HTTP 5xx einmal an overpass-api.de (je maximal 15 Sekunden). Kein Key und keine Hintergrundabfragen. Höchstens 25 Node-/Way-Treffer, keine vollständige oder garantiert nächstgelegene Auswahl. Öffentliche geteilte Dienste: sparsam nutzen. OSM © OpenStreetMap-Mitwirkende (ODbL), keine Vollständigkeits-/Erreichbarkeitsgarantie. Gebäude-/Flächenmittelpunkte sind keine bestätigten Eingänge. Übernommene Ziele mit Quellen sind offline und im Backup enthalten; übrige Treffer nur in dieser Ansicht.</p>
+    <p className="feedback" role="status">{message}</p><p className="page-hint">Nur der Suchklick sendet Suchkoordinate und IP an die gewählte Quelle. Standardsuche fragt Photon und Wikipedia GeoSearch parallel ab (je höchstens 15 Treffer); „Detail-Tags“ nutzt Overpass mit Radius 5/10 km und bis zu 25 OSM-Objekten. Photon-/Wikipedia-Entfernung ist Luftlinie, keine bestätigte Erreichbarkeit; Overpass-Tags können veraltet sein. Google Maps wird nur über den eigenen Link geöffnet. Kein Key und keine Hintergrundabfragen. Öffentliche Dienste sparsam nutzen. OSM © OpenStreetMap-Mitwirkende (ODbL). Übernommene Ziele mit Quellen sind offline und im Backup enthalten; übrige Suchtreffer nur in dieser Ansicht.</p>
   </section>
 })

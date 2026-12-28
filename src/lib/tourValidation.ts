@@ -271,6 +271,19 @@ export function parseCountryInfo(value: unknown): CountryInfo {
   }
   if (row.roamingZone !== undefined) result.roamingZone = choice(row.roamingZone, ['WZ1_EU', 'WZ3_EXPENSIVE'], 'Roamingzone')
   if (row.creditCardAndCash !== undefined) result.creditCardAndCash = textValue(row.creditCardAndCash, 'Kreditkarte & Bargeld')
+  if (row.countryCheck !== undefined) {
+    const check = object(row.countryCheck, 'Länderprüfung')
+    result.countryCheck = {
+      checkedAt: timestamp(check.checkedAt, 'Prüfdatum'),
+      sources: list(check.sources, 'Prüfquellen').map((value) => {
+        const source = object(value, 'Prüfquelle')
+        return {
+          title: textValue(source.title, 'Prüfquellentitel', true),
+          url: checkUrl(textValue(source.url, 'Prüfquellen-URL', true), 'Prüfquellen-URL'),
+        }
+      }),
+    }
+  }
   if (row.greenCardRequired !== undefined) {
     if (typeof row.greenCardRequired !== 'boolean') throw new Error('greenCardRequired muss true oder false sein.')
     result.greenCardRequired = row.greenCardRequired

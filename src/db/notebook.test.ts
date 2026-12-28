@@ -12,7 +12,7 @@ import { parseEmergencyPackage } from '../lib/emergency'
 import { parseGpxRouteOrTrack } from '../lib/routeExport'
 import type { PearlChainPlan } from '../types/tour'
 import { referenceCountries } from './countries'
-import { saveCountryResearch } from './regulations'
+import { saveCountryCheck, saveCountryResearch, saveManualCountryInfo } from './regulations'
 
 const databases: MotoRoadbookDatabase[] = []
 async function openDatabase() {
@@ -159,5 +159,29 @@ describe('transactional Undo and optional journal persistence', () => {
     expect(saved.tollMotorcycle).toBe('Eigene Mautinfo')
     await saveCountryResearch(country, result, database)
     expect((await database.countryInfos.get(country.id))?.notes).toBe(saved.notes)
+  })
+  it('saves structured country fields and source metadata with Undo, and supports manual edits', async () => {
+    const database = await openDatabase(), country = referenceCountries.find((item) => item.countryCode === 'F')!
+    const history = getUndoHistory(database)
+    history.clear()
+    const result = {
+      format: 'motoroadbook-country-check' as const, checkedAt: '2026-06-02T12:00:00.000Z',
+      tollMotorcycle: 'Neue Motorrad-Mautinfo', tollCostEstimate: 'Neue Kostenschätzung',
+      entryAndDocuments: 'Neue Dokumenteninfo', insuranceAndAdac: 'Neue Versicherungsinfo',
+      creditCardAndCash: 'Neue Bargeldinfo', roamingAndMobile: 'Neue Roaminginfo',
+      notes: 'Neue KI-Notiz', sources: [{ title: 'Offizielle Quelle', url: 'https://www.autoroutes.fr/' }],
+    }
+    await saveCountryCheck(country, result, database)
+    expect(await database.countryInfos.get(country.id)).toMatchObject({
+      tollMotorcycle: result.tollMotorcycle, creditCardAndCash: result.creditCardAndCash,
+      countryCheck: { checkedAt: result.checkedAt, sources: result.sources },
+    })
+    await history.undo()
+    expect(await database.countryInfos.get(country.id)).toEqual(country)
+
+    await saveManualCountryInfo(country, { tollMotorcycle: 'Manuell korrigiert', notes: 'Eigene Notiz' }, database)
+    expect(await database.countryInfos.get(country.id)).toMatchObject({ tollMotorcycle: 'Manuell korrigiert', notes: 'Eigene Notiz' })
+    await history.undo()
+    expect(await database.countryInfos.get(country.id)).toEqual(country)
   })
 })

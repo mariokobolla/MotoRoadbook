@@ -112,6 +112,17 @@ test('keeps Help offline and uses explicit consent for sourced Google Search che
         groundingMetadata: { groundingChunks: [{ web: { uri: 'https://www.autoroutes.fr/', title: 'Test-Betreiberquelle' } }] },
       }] }) })
     }
+    if (body.generationConfig?.responseSchema && body.contents[0].parts[0].text.includes('checkedAt muss exakt')) {
+      const prompt = body.contents[0].parts[0].text
+      const checkedAt = /checkedAt muss exakt "([^"]+)"/.exec(prompt)?.[1]
+      return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify({
+        format: 'motoroadbook-country-check', checkedAt,
+        tollMotorcycle: 'Motorradklasse prüfen.', tollCostEstimate: 'Kosten je nach Route.',
+        entryAndDocuments: 'Ausweis mitführen.', insuranceAndAdac: 'Deckung bestätigen.',
+        creditCardAndCash: 'Zweite Karte mitnehmen.', roamingAndMobile: 'Tarif prüfen.',
+        notes: 'Synthetische Webprüfung.', sources: [{ title: 'Test-Betreiberquelle', url: 'https://www.autoroutes.fr/' }],
+      }) }] } }] }) })
+    }
     helpCalls++
     expect(body.contents[0].parts[0].text).toContain('Wie nutze ich OneDrive?')
     await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify({ answer: 'JSON herunterladen und manuell übertragen.' }) }] } }] }) })
@@ -131,20 +142,22 @@ test('keeps Help offline and uses explicit consent for sourced Google Search che
   await nav.getByRole('button', { name: 'Länder', exact: true }).click()
   await page.locator('.country-references > summary').click()
   const france = page.locator('.country-panel').filter({ has: page.getByRole('heading', { name: /^F\s*Frankreich$/ }) })
-  await france.getByRole('button', { name: 'Aktuelle Maut & Vorschriften prüfen', exact: true }).click()
-  await expect(france.getByRole('link', { name: 'Bip&Go · Motorrad-Hinweise', exact: true })).toBeVisible()
   const check = france.getByRole('button', { name: 'Mit Gemini & Google Search prüfen', exact: true })
   await expect(check).toBeDisabled()
   expect(searchCalls).toBe(0)
-  await france.getByRole('checkbox', { name: /^Den sichtbaren Länder-/ }).check()
+  await page.getByRole('checkbox', { name: /^Ich stimme zu, die Länder-/ }).check()
+  await france.getByText('Strukturierten Prüf-Prompt kopieren', { exact: true }).click()
+  await expect(france.getByRole('button', { name: 'Prüf-Prompt kopieren', exact: true })).toBeVisible()
   await check.click()
-  await expect(france.getByRole('link', { name: 'Test-Betreiberquelle', exact: true })).toHaveAttribute('href', 'https://www.autoroutes.fr/')
-  await france.getByRole('button', { name: 'Prüfung in Ländernotizen speichern', exact: true }).click()
-  await expect(france.getByRole('button', { name: 'In Ländernotizen gespeichert', exact: true })).toBeDisabled()
+  await expect(france.getByRole('heading', { name: /Vorher \/ Nachher/ })).toBeVisible()
+  await expect(france.getByRole('link', { name: 'Test-Betreiberquelle', exact: true }).first()).toHaveAttribute('href', 'https://www.autoroutes.fr/')
+  await expect(france.getByRole('button', { name: 'Vorschlag übernehmen', exact: true })).toBeVisible()
+  await france.getByRole('button', { name: 'Vorschlag übernehmen', exact: true }).click()
+  await expect(france.getByRole('link', { name: 'Test-Betreiberquelle', exact: true }).first()).toHaveAttribute('href', 'https://www.autoroutes.fr/')
+  expect((await snapshot(page)).countries.find((country) => country.countryCode === 'F')?.notes).toContain('https://www.autoroutes.fr/')
   await check.click()
   await expect(france.getByText(/^Webprüfung fehlgeschlagen:/)).toBeVisible()
-  await expect(france.getByRole('textbox', { name: 'Hinweise aus der Webprüfung', exact: true })).toHaveValue(/Synthetische Webprüfung/)
-  expect((await snapshot(page)).countries.find((country) => country.countryCode === 'F')?.notes).toContain('https://www.autoroutes.fr/')
+  await expect(france.getByRole('link', { name: 'Test-Betreiberquelle', exact: true }).first()).toHaveAttribute('href', 'https://www.autoroutes.fr/')
   await context.setOffline(true)
   await expect(check).toBeDisabled()
   await france.getByRole('button', { name: 'Prüf-Prompt kopieren', exact: true }).click()
