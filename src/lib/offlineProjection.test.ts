@@ -6,6 +6,15 @@ import OfflineRouteSvg from '../components/OfflineRouteSvg'
 import { seedAccommodations, seedRoutepoints } from '../db/seed'
 
 describe('offline SVG projection', () => {
+  it('renders a dashed direct accommodation connection for a day with no destinations', () => {
+    const [start, end] = seedAccommodations
+    const markup = renderToStaticMarkup(createElement(OfflineRouteSvg, {
+      points: [], accommodations: [start!, end!], startAccommodationId: start!.id, endAccommodationId: end!.id,
+    }))
+    expect(markup).toContain('class="sketch-stay-connection"')
+    expect(markup).toContain(`Start: ${start!.name}`)
+    expect(markup).toContain(`Ziel: ${end!.name}`)
+  })
   it('renders independent GPX segments, numbered destinations and hotels with source coordinate links', () => {
     const markup = renderToStaticMarkup(createElement(OfflineRouteSvg, {
       points: seedRoutepoints.slice(0, 1), accommodations: seedAccommodations.slice(0, 1),

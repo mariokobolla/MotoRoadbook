@@ -72,8 +72,11 @@ export function parseImportedTrack(value: unknown): ImportedTrack {
   if (!segments.length) throw new Error('Eine GPX-Spur braucht mindestens ein Segment.')
   const distanceKm = numberValue(row.distanceKm, 'GPX-Distanz', 0)
   const computed = trackDistanceKm(segments)
-  if (Math.abs(distanceKm - computed) > Math.max(1e-8, computed * 1e-10)) throw new Error('Gespeicherte GPX-Distanz passt nicht zu den Trackpoints.')
-  return { name: textValue(row.name, 'Spurname', true), source: choice(row.source, ['track', 'route'], 'GPX-Quelle'), segments, distanceKm, importedAt: timestamp(row.importedAt, 'GPX-Importzeit') }
+  const distanceSource = row.distanceSource === undefined ? undefined : choice(row.distanceSource, ['street-routing'], 'Distanzquelle')
+  if (row.partial !== undefined && (row.partial !== true || !distanceSource)) throw new Error('Teilrouten sind nur für berechnete Straßenrouten zulässig.')
+  if (!distanceSource && Math.abs(distanceKm - computed) > Math.max(1e-8, computed * 1e-10)) throw new Error('Gespeicherte GPX-Distanz passt nicht zu den Trackpoints.')
+  if (distanceSource && (distanceKm <= 0 || segments.some((segment) => segment.length < 2))) throw new Error('Eine Straßenroute braucht eine positive Distanz und Liniensegmente.')
+  return { name: textValue(row.name, 'Spurname', true), source: choice(row.source, ['track', 'route'], 'GPX-Quelle'), ...(distanceSource ? { distanceSource } : {}), ...(row.partial === true ? { partial: true } : {}), segments, distanceKm, importedAt: timestamp(row.importedAt, 'GPX-Importzeit') }
 }
 
 export function parsePolarstepsDraft(value: unknown): PolarstepsDraft {
@@ -123,7 +126,9 @@ export function parseStage(value: unknown): Stage {
   if (row.dayRules !== undefined) result.dayRules = parseDayRules(row.dayRules)
   if (row.importedTrack !== undefined) {
     result.importedTrack = parseImportedTrack(row.importedTrack)
-    if (Math.abs(result.estimatedDistanceKm - result.importedTrack.distanceKm) > Math.max(1e-8, result.importedTrack.distanceKm * 1e-10)) throw new Error('Die Etappen-Kilometer passen nicht zur gespeicherten GPX-Distanz.')
+    const difference = result.estimatedDistanceKm - result.importedTrack.distanceKm
+    const tolerance = Math.max(1e-8, result.importedTrack.distanceKm * 1e-10)
+    if (result.importedTrack.partial ? difference < -tolerance : Math.abs(difference) > tolerance) throw new Error('Die Etappen-Kilometer passen nicht zur gespeicherten GPX-Distanz.')
   }
   return result
 }

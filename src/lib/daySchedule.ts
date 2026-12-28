@@ -70,8 +70,8 @@ export function buildDaySchedule(stage: Stage, routepoints: Routepoint[], accomm
   const start = stayPosition(accommodations.find((stay) => stay.id === stage.startAccommodationId && stay.tripId === stage.tripId))
   let issue = ''
   if (stage.type === 'rest' || stage.type === 'ferry') issue = 'Bei Ruhe-/Fährtagen wird keine Fahrposition aus einer Straßen-Durchschnittsgeschwindigkeit abgeleitet.'
-  else if (!stage.importedTrack && (!start || !end)) issue = 'Ohne GPX werden gültige GPS-Koordinaten von Start- und Ziel-Unterkunft benötigt.'
-  const path = geometry(stage.importedTrack?.segments ?? [[...(start ? [start] : []), ...stops, ...(end ? [end] : [])]])
+  else if ((!stage.importedTrack || stage.importedTrack.partial) && (!start || !end)) issue = 'Ohne vollständige Spur werden gültige GPS-Koordinaten von Start- und Ziel-Unterkunft benötigt.'
+  const path = geometry(stage.importedTrack && !stage.importedTrack.partial ? stage.importedTrack.segments : [[...(start ? [start] : []), ...stops, ...(end ? [end] : [])]])
   if (!path.length) issue ||= 'Die Geometrie hat keine auswertbare Fahrstrecke.'
   const distances: number[] = []
   if (!issue) {
@@ -104,6 +104,6 @@ export function buildDaySchedule(stage: Stage, routepoints: Routepoint[], accomm
   return {
     status: 'available' as const, arrivalMinutes: arrival.arrivalMinutes, lateMinutes: Math.max(0, arrival.arrivalMinutes - latest),
     anchors, fuelPosition, geometryIssue: issue,
-    geometryNote: stage.importedTrack ? 'GPX-Interpolation; Stopps werden näherungsweise in Etappenreihenfolge auf die Spur projiziert. Segmentlücken enthalten keine geschätzte Fahrtzeit.' : 'Interpolation entlang der Unterkunfts-/Zielkette. Fahrzeit proportional zur geplanten Etappen-Distanz, keine Straßenberechnung.',
+    geometryNote: stage.importedTrack && !stage.importedTrack.partial ? 'Spur-Interpolation; Stopps werden näherungsweise in Etappenreihenfolge auf die Spur projiziert. Segmentlücken enthalten keine geschätzte Fahrtzeit.' : 'Interpolation entlang der Unterkunfts-/Zielkette. Fahrzeit proportional zur geplanten Etappen-Distanz, keine vollständige Straßenberechnung.',
   }
 }

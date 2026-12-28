@@ -1,6 +1,6 @@
 import { trackDistanceKm, validCoordinates, type Coordinates } from './geo'
 import type {
-  PearlChainStreetRouting, Routepoint, StreetRouteCache, StreetRoutingAvoidOptions,
+  Accommodation, PearlChainStreetRouting, Routepoint, Stage, StreetRouteCache, StreetRoutingAvoidOptions,
   StreetRoutingProfileId,
 } from '../types/tour'
 
@@ -259,6 +259,49 @@ export function getCurrentStreetRoute(routing: PearlChainStreetRouting | undefin
   return isStreetRouteCurrent(route, from, to, settings.profile, settings.avoid) ? route : undefined
 }
 
+export function stageRoutingPath(stage: Stage, points: readonly Routepoint[], accommodations: readonly Accommodation[]): Coordinates[] {
+  const stay = (id: string | undefined, role: string) => {
+    const item = accommodations.find((candidate) => candidate.id === id && candidate.tripId === stage.tripId)
+    if (!item || item.lat === undefined || item.lon === undefined || !validCoordinates({ lat: item.lat, lon: item.lon })) throw new Error(`${role}-Unterkunft mit gültigen GPS-Koordinaten erforderlich.`)
+    return { lat: item.lat, lon: item.lon }
+  }
+  const path = [stay(stage.startAccommodationId, 'Start'), ...stage.routepointIds.map((id) => {
+    const point = points.find((candidate) => candidate.id === id && candidate.tripId === stage.tripId)
+    if (!point || !validCoordinates(point)) throw new Error('Ein Etappenziel fehlt oder hat ungültige GPS-Koordinaten.')
+    return { lat: point.lat, lon: point.lon }
+  }), stay(stage.endAccommodationId, 'Ziel')]
+  const distinct = path.filter((point, index) => !index || point.lat !== path[index - 1]!.lat || point.lon !== path[index - 1]!.lon)
+  if (distinct.length < 2) throw new Error('Mindestens zwei unterschiedliche Positionen für die Straßenroute erforderlich.')
+  return distinct
+}
+
+export function simplifyStreetGeometry(points: readonly Coordinates[], toleranceMeters = 80): Coordinates[] {
+  if (!Number.isFinite(toleranceMeters) || toleranceMeters < 0 || points.some((point) => !validCoordinates(point))) throw new Error('Ungültige Straßen-Geometrie oder Toleranz.')
+  if (points.length < 2) throw new Error('Eine Straßenroute braucht mindestens zwei Koordinaten.')
+  const keep = new Set([0, points.length - 1])
+  const pending: [number, number][] = [[0, points.length - 1]]
+  while (pending.length) {
+    const [first, last] = pending.pop()!
+    const start = points[first]!, end = points[last]!
+    const scale = 111195 * Math.cos((start.lat + end.lat) * Math.PI / 360)
+    const longitudeDifference = (lon: number) => ((lon - start.lon + 540) % 360) - 180
+    const dx = longitudeDifference(end.lon) * scale, dy = (end.lat - start.lat) * 111195
+    const lengthSquared = dx * dx + dy * dy
+    let furthest = -1, maxDistance = toleranceMeters
+    for (let index = first + 1; index < last; index++) {
+      const point = points[index]!
+      const x = longitudeDifference(point.lon) * scale, y = (point.lat - start.lat) * 111195
+      const fraction = lengthSquared ? Math.max(0, Math.min(1, (x * dx + y * dy) / lengthSquared)) : 0
+      const distance = Math.hypot(x - fraction * dx, y - fraction * dy)
+      if (distance > maxDistance) { maxDistance = distance; furthest = index }
+    }
+    if (furthest >= 0) { keep.add(furthest); pending.push([first, furthest], [furthest, last]) }
+  }
+  return [...keep].sort((a, b) => a - b).map((index) => ({
+    lat: Number(points[index]!.lat.toFixed(5)), lon: Number(points[index]!.lon.toFixed(5)),
+  }))
+}
+
 export function createStreetRouteCache(from: Routepoint, to: Routepoint, profile: StreetRoutingProfileId, avoid: StreetRoutingAvoidOptions, result: StreetRouteResult): StreetRouteCache {
   return {
     fromId: from.id,
@@ -268,7 +311,7 @@ export function createStreetRouteCache(from: Routepoint, to: Routepoint, profile
     profile,
     avoid: { ...avoid },
     distanceKm: result.distanceKm,
-    geometry: result.geometry.map(({ lat, lon }) => ({ lat, lon })),
+    geometry: simplifyStreetGeometry(result.geometry),
     engine: result.engine,
     calculatedAt: new Date().toISOString(),
   }

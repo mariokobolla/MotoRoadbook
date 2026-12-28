@@ -142,6 +142,8 @@ export interface TrackPoint {
 export interface ImportedTrack {
   name: string
   source: 'track' | 'route'
+  distanceSource?: 'street-routing'
+  partial?: boolean
   segments: TrackPoint[][]
   distanceKm: number
   importedAt: string

@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { Download, GitBranch, Pencil, Plus, Trash2 } from 'lucide-react'
 import type { CountryInfo, Trip } from '../types/tour'
 import { canonicalCountryCode } from '../db/countries'
@@ -9,8 +9,8 @@ import { Dialog } from './Dialog'
 import { TravelerProfileFields } from './TravelerProfileForm'
 import { flushAllAutoSaves } from '../lib/autoSave'
 import { db } from '../db/database'
-import { createTripFile } from '../db/backup'
-import { downloadText } from '../lib/files'
+import { compactTripFile, createTripFile, readTripFile, slimTripFile } from '../db/backup'
+import { downloadText, jsonFileSize } from '../lib/files'
 import { tripFileName } from '../lib/tripFiles'
 
 function TripForm({ trip, catalog, onClose, onSaved }: { trip?: Trip; catalog: CountryInfo[]; onClose: () => void; onSaved: (trip: Trip) => void }) {
@@ -60,6 +60,18 @@ export default function TripManager({ trip, catalog, onSaved, onDeleted }: { tri
   const [incrementVersion, setIncrementVersion] = useState(true)
   const [busy, setBusy] = useState(false)
   const [deleteMessage, setDeleteMessage] = useState('Sicherung vor dem Löschen')
+  const [slimExport, setSlimExport] = useState(false)
+  const [exportSize, setExportSize] = useState('')
+  const [sizeError, setSizeError] = useState('')
+  const tripId = trip?.id
+  useEffect(() => {
+    if (versionDialog !== 'export' || !tripId) return
+    let active = true
+    void readTripFile(tripId).then((file) => {
+      if (active) { setExportSize(jsonFileSize(JSON.stringify(slimExport ? slimTripFile(file) : compactTripFile(file)))); setSizeError('') }
+    }).catch((reason: unknown) => { if (active) { setExportSize(''); setSizeError(`Größenschätzung fehlgeschlagen: ${String(reason)}`) } })
+    return () => { active = false }
+  }, [versionDialog, tripId, slimExport])
   async function openEditing(isNew: boolean) {
     try {
       await flushAllAutoSaves()
@@ -84,10 +96,11 @@ export default function TripManager({ trip, catalog, onSaved, onDeleted }: { tri
         onSaved(branched)
       } else {
         const file = await createTripFile(trip.id, versionMessage, incrementVersion)
-        downloadText(tripFileName(file), JSON.stringify(file, null, 2), 'application/json')
+        const text = JSON.stringify(slimExport ? slimTripFile(file) : compactTripFile(file))
+        downloadText(tripFileName(file), text, 'application/json')
         setVersionDialog(null)
         setVersionMessage('')
-        setFeedback(`Einzelreise v${file.version} exportiert; Download gestartet.`)
+        setFeedback(`Einzelreise v${file.version} exportiert (${jsonFileSize(text)}); Download gestartet.`)
       }
     } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)) } finally { setBusy(false) }
   }
@@ -96,7 +109,7 @@ export default function TripManager({ trip, catalog, onSaved, onDeleted }: { tri
     setBusy(true); setError('')
     try {
       const file = await createTripFile(trip.id, deleteMessage || 'Sicherung vor dem Löschen', false)
-      downloadText(tripFileName(file), JSON.stringify(file, null, 2), 'application/json')
+      downloadText(tripFileName(file), JSON.stringify(compactTripFile(file)), 'application/json')
       await deleteTrip(trip.id, true)
       setDeleting(false)
       onDeleted()
@@ -124,9 +137,10 @@ export default function TripManager({ trip, catalog, onSaved, onDeleted }: { tri
         <div className="dialog-copy"><p>{versionDialog === 'branch' ? `„${trip.name}“ wird vollständig mit neuen IDs als Variante angelegt. Die bisherige Reise bleibt unverändert.` : `Es wird genau „${trip.name}“ samt Etappen, Zielen, Unterkünften, Länderinfos und Checkliste exportiert.`}</p>
           <label className="story-field">Versionsnotiz / Commit-Message<input required maxLength={160} value={versionMessage} onChange={(event) => setVersionMessage(event.target.value)} placeholder="z. B. Koman-Fähre raus, mehr Durmitor" /></label>
           {versionDialog === 'export' && <label className="story-consent"><input type="checkbox" checked={incrementVersion} onChange={(event) => setIncrementVersion(event.target.checked)} /><span>Versionsnummer vor Export erhöhen (v{(trip.version ?? 1) + (incrementVersion ? 1 : 0)})</span></label>}
+          {versionDialog === 'export' && <><label className="story-consent"><input type="checkbox" checked={slimExport} onChange={(event) => setSlimExport(event.target.checked)} /><span>Schlankes Backup (ohne Wetter- &amp; Routen-Cache)</span></label><p className="page-hint">Etappenrouten und importierte GPX-Spuren bleiben erhalten; lokale Daten werden nicht verändert.</p>{sizeError && <p className="notice error" role="alert">{sizeError}</p>}</>}
           {error && <p className="notice error" role="alert">{error}</p>}
         </div>
-        <div className="dialog-actions"><button type="button" className="button secondary" disabled={busy} onClick={() => setVersionDialog(null)}>Abbrechen</button><button className="button primary" disabled={busy || !versionMessage.trim()}>{busy ? 'Wird verarbeitet …' : versionDialog === 'branch' ? 'Variante anlegen' : 'JSON herunterladen'}</button></div>
+        <div className="dialog-actions"><button type="button" className="button secondary" disabled={busy} onClick={() => setVersionDialog(null)}>Abbrechen</button><button className="button primary" disabled={busy || !versionMessage.trim()}>{busy ? 'Wird verarbeitet …' : versionDialog === 'branch' ? 'Variante anlegen' : 'JSON herunterladen'}{!busy && versionDialog === 'export' && exportSize && <span aria-hidden="true"> (ca. {exportSize})</span>}</button></div>
       </form>
     </Dialog>}
     {deleting && trip && <Dialog title="Reise endgültig löschen?" onClose={() => { if (!busy) setDeleting(false) }} busy={busy}>

@@ -125,7 +125,7 @@ export default function LocationAdjustModal({ point, onClose, onSaved }: { point
     setSearching(true)
     try {
       if (source === 'fast') {
-        const loaded = await fetchFastPois(center, 'snap', controller.signal)
+        const loaded = await fetchFastPois(center, 'snap', controller.signal, 2)
         if (!controller.signal.aborted) { setResult({ ...loaded, label: 'Photon + Wikipedia', center }); setSelectedPoi(null) }
       } else {
         const loaded = await fetchOverpassPois(center, 2, 'snap', controller.signal)
@@ -158,7 +158,7 @@ export default function LocationAdjustModal({ point, onClose, onSaved }: { point
           {source === 'maps' ? <a className="button secondary" target="_blank" rel="noopener noreferrer" href={buildPoiMapsSearchUrl(position, 'snap')}>Google Maps öffnen</a> : <button type="button" className="button secondary" disabled={!online || !valid || searching} onClick={() => { void search() }}>{searching ? 'POIs werden gesucht …' : source === 'fast' ? 'Schnellsuche starten' : 'Detail-Tags (2 km) suchen'}</button>}
           {searchError && <p className="notice error" role="alert">{searchError} {validCoordinates(searchCenter ?? position) && <a className="external-link" target="_blank" rel="noopener noreferrer" href={buildPoiMapsSearchUrl(searchCenter ?? position, 'snap')}>Stattdessen in Google Maps suchen</a>}</p>}
           {result && <><p role="status">{result.pois.length} Treffer · {result.label}{result.endpoint ? ` · ${new URL(result.endpoint).hostname}` : ''} · Suchzentrum {result.center.lat}, {result.center.lon} · Abruf {new Date(result.fetchedAt).toLocaleString('de-DE')}. Bei Positionsänderung bitte bewusst neu suchen.</p>
-            {!result.pois.length && <p>Keine passenden POIs gefunden. Das beweist nicht, dass es vor Ort keine Angebote gibt.</p>}
+            {!result.pois.length && <p>Keine Treffer im 2-km-Umkreis. Das beweist nicht, dass es vor Ort keine Angebote gibt.</p>}
             <ul className="adjust-poi-list">{result.pois.map((poi) => <li key={`${poi.source}-${poi.id}`}><button type="button" className="button secondary small" onClick={() => setSelectedPoi(poi)} aria-pressed={selectedPoi?.source === poi.source && selectedPoi.id === poi.id}>{poi.name} · {poi.distanceKm.toFixed(1)} km · {poi.osmValue ?? poi.source}</button></li>)}</ul>
           </>}
           {selectedPoi && <div className="selected-poi"><h4>Ausgewählter POI: {selectedPoi.name}</h4><p>{selectedPoi.lat}, {selectedPoi.lon} · {selectedPoi.distanceKm.toFixed(1)} km Luftlinie</p>{osmDetails(selectedPoi) && <p className="poi-description">{describeOsmPoi(osmDetails(selectedPoi)!)}</p>}{selectedPoi.sourceUrl && <a className="external-link" href={selectedPoi.sourceUrl} target="_blank" rel="noopener noreferrer">{selectedPoi.source === 'wikipedia' ? 'Wikipedia-Artikel' : 'OpenStreetMap-Quelle'}</a>}<button type="button" className="button secondary" onClick={() => applyPoi(selectedPoi)}>Koordinaten auf diesen POI setzen</button></div>}

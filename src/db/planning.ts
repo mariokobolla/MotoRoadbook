@@ -11,6 +11,7 @@ import { parseEmergencyPackage, type EmergencyPackage } from '../lib/emergency'
 import { getUndoHistory, mutate } from './undo'
 import { flushAllAutoSaves } from '../lib/autoSave'
 import { readTripFile, remapTripFileIds, validateTripFile } from './backup'
+import { getCurrentStreetRoute } from '../lib/streetRouting'
 
 async function requireTrip(tripId: string, database: MotoRoadbookDatabase) {
   const trip = await database.trips.get(tripId)
@@ -333,7 +334,7 @@ export async function saveStage(stage: Stage, isNew: boolean, database = db) {
       if (existing?.polarstepsDraft) saved.polarstepsDraft = existing.polarstepsDraft
       else delete saved.polarstepsDraft
       if (existing?.importedTrack) {
-        if (stage.estimatedDistanceKm !== existing.importedTrack.distanceKm) throw new Error('Diese Etappe hat eine GPX-Distanz. Dialog neu öffnen oder zuerst die GPX-Spur entfernen, bevor Kilometer manuell geändert werden.')
+        if (stage.estimatedDistanceKm !== (existing.importedTrack.partial ? existing.estimatedDistanceKm : existing.importedTrack.distanceKm)) throw new Error('Diese Etappe hat eine GPX-Distanz. Dialog neu öffnen oder zuerst die GPX-Spur entfernen, bevor Kilometer manuell geändert werden.')
         saved.importedTrack = existing.importedTrack
       } else delete saved.importedTrack
     }
@@ -387,15 +388,28 @@ export async function adoptPearlChain(tripId: string, plan: PearlChainPlan, expe
       type: 'other', address: `Unterkunft bei ${point.name} noch auswählen.`, lat: point.lat, lon: point.lon,
       status: 'idea', notes: 'Automatischer Planungsplatzhalter, keine Buchung. Position entspricht dem Etappenziel, nicht einer echten Unterkunft.',
     }))
-    const stages: Stage[] = days.map((day, index) => ({
-      id: crypto.randomUUID(), tripId, dayNumber: index + 1, date: addCalendarDays(trip.startDate, index),
-      title: `${day.start.name} → ${day.end.name}`, type: 'tour',
-      startAccommodationId: stays[index]!.id, endAccommodationId: stays[index + 1]!.id,
-      departureTime: plan.options.departureTime, sunsetTime: plan.options.sunsetTime,
-      averageSpeedKmh: day.drivingMinutes > 0 ? day.distanceKm / (day.drivingMinutes / 60) : plan.options.averageSpeedKmh, estimatedDistanceKm: day.distanceKm,
-      routepointIds: day.points.map((point) => point.id === `${points[0]!.id}::roundtrip` ? points[0]!.id : point.id),
-      notes: `Perlenketten-Planung: ${day.routedLegs} echte Straßenabschnitte, ${day.estimatedLegs} geschätzte Abschnitte (Luftlinie × 1,35). Wunsch-Puffer vor Sonnenuntergang: ${plan.options.sunsetBufferMinutes} Min. Die Verbindung vom vorherigen Tagesziel zählt zu diesem Tag; dessen Aufenthalt wird nicht erneut gezählt.${day.warnings.length ? ` Achtung: ${day.warnings.join(' ')}` : ''}`,
-    }))
+    const stages: Stage[] = days.map((day, index) => {
+      const path = day.points[0]?.id === day.start.id ? day.points : [day.start, ...day.points]
+      const routes = path.slice(1).flatMap((point, leg) => {
+        const route = getCurrentStreetRoute(plan.streetRouting, path[leg]!, point)
+        return route && route.geometry.length >= 2 && route.distanceKm > 0 ? [route] : []
+      })
+      const partial = routes.length !== path.length - 1
+      const distanceKm = routes.reduce((sum, route) => sum + route.distanceKm, 0)
+      const importedTrack = routes.length && distanceKm > 0
+        ? { name: partial ? 'Straßen-Teilroute aus der Perlenkette' : 'Straßenroute aus der Perlenkette', source: 'route' as const, distanceSource: 'street-routing' as const, ...(partial ? { partial: true } : {}), segments: routes.map((route) => route.geometry), distanceKm, importedAt: new Date().toISOString() }
+        : undefined
+      return {
+        id: crypto.randomUUID(), tripId, dayNumber: index + 1, date: addCalendarDays(trip.startDate, index),
+        title: `${day.start.name} → ${day.end.name}`, type: 'tour',
+        startAccommodationId: stays[index]!.id, endAccommodationId: stays[index + 1]!.id,
+        departureTime: plan.options.departureTime, sunsetTime: plan.options.sunsetTime,
+        averageSpeedKmh: day.drivingMinutes > 0 ? day.distanceKm / (day.drivingMinutes / 60) : plan.options.averageSpeedKmh, estimatedDistanceKm: day.distanceKm,
+        routepointIds: day.points.map((point) => point.id === `${points[0]!.id}::roundtrip` ? points[0]!.id : point.id),
+        notes: `Perlenketten-Planung: ${day.routedLegs} echte Straßenabschnitte, ${day.estimatedLegs} geschätzte Abschnitte (Luftlinie × 1,35). Wunsch-Puffer vor Sonnenuntergang: ${plan.options.sunsetBufferMinutes} Min. Die Verbindung vom vorherigen Tagesziel zählt zu diesem Tag; dessen Aufenthalt wird nicht erneut gezählt.${day.warnings.length ? ` Achtung: ${day.warnings.join(' ')}` : ''}`,
+        ...(importedTrack ? { importedTrack } : {}),
+      }
+    })
     await database.accommodations.bulkAdd(stays)
     await database.stages.bulkDelete(current.map((stage) => stage.id))
     await database.stages.bulkAdd(stages)

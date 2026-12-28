@@ -2,12 +2,13 @@ import { useId, useState, type PointerEvent } from 'react'
 import type { Accommodation, Routepoint, StreetRouteCache, TrackPoint } from '../types/tour'
 import type { GuardianPosition } from '../lib/tourGuardian'
 import { createOfflineProjection } from '../lib/offlineProjection'
-import { mapsCheckUrl, validCoordinates, type Coordinates } from '../lib/geo'
+import { mapsCheckUrl, stageAccommodationConnections, validCoordinates, type Coordinates } from '../lib/geo'
 import { formatKm } from '../lib/format'
 import { streetLegKey } from '../lib/streetRouting'
 
-export default function OfflineRouteSvg({ points, routePoints = points, selectedPointIds, cutAfterPointIds = [], streetRoutes = [], accommodations = [], trackSegments = [], gpsPosition, interactionMode = 'info', onPointAction, onDrawPath }: {
+export default function OfflineRouteSvg({ points, routePoints = points, selectedPointIds, cutAfterPointIds = [], streetRoutes = [], accommodations = [], startAccommodationId, endAccommodationId, trackSegments = [], partialTrack = false, gpsPosition, interactionMode = 'info', onPointAction, onDrawPath }: {
   points: Routepoint[]; routePoints?: Routepoint[]; selectedPointIds?: string[]; cutAfterPointIds?: string[]; streetRoutes?: StreetRouteCache[]; accommodations?: Accommodation[]; trackSegments?: TrackPoint[][]; gpsPosition?: GuardianPosition
+  startAccommodationId?: string; endAccommodationId?: string; partialTrack?: boolean
   interactionMode?: 'info' | 'tap' | 'draw'; onPointAction?: (point: Routepoint, action: 'toggle' | 'park') => void; onDrawPath?: (path: { lat: number; lon: number }[]) => void
 }) {
   const titleId = useId()
@@ -32,16 +33,18 @@ export default function OfflineRouteSvg({ points, routePoints = points, selected
     return { x: (event.clientX - rect.left) * projection.width / rect.width, y: (event.clientY - rect.top) * projection.height / rect.height }
   }
   const routeLines = () => {
-    if (trackSegments.length) return trackSegments.map((segment, index) => <polyline key={index} points={line(segment)} className="sketch-route" />)
+    const tracks = trackSegments.map((segment, index) => <polyline key={`track-${index}`} points={line(segment)} className="sketch-route" />)
+    if (trackSegments.length && !partialTrack) return tracks
     const routesByLeg = new Map(streetRoutes.map((route) => [streetLegKey(route.fromId, route.toId), route]))
     let day = 0
-    return routePoints.slice(1).map((point, index) => {
+    const lines = routePoints.slice(1).map((point, index) => {
       const previous = routePoints[index]!
       if (cutAfterPointIds.includes(previous.id)) day++
       const route = routesByLeg.get(streetLegKey(previous.id, point.id))
       const positions = route?.geometry.every(validCoordinates) ? route.geometry : [previous, point]
-      return <polyline key={`${previous.id}-${point.id}`} points={line(positions)} className={`sketch-route sketch-day-${day % 6}`} />
+      return <polyline key={`${previous.id}-${point.id}`} points={line(positions)} className={partialTrack ? 'sketch-stay-connection' : `sketch-route sketch-day-${day % 6}`} />
     })
+    return [...lines, ...tracks]
   }
   return <div className="offline-sketch">
     <svg viewBox="0 0 800 480" role="group" aria-labelledby={titleId} className={`offline-route-svg ${interactionMode === 'draw' ? 'offline-route-drawing' : ''}`}
@@ -62,7 +65,8 @@ export default function OfflineRouteSvg({ points, routePoints = points, selected
       <title id={titleId}>Offline-Streckenskizze mit Zielen, Unterkünften und GPS</title>
       <rect width="800" height="480" rx="12" className="sketch-background" />
       {routeLines()}
-      {stays.map((stay) => { const p = projection.project(stay); return <a key={stay.id} href={mapsCheckUrl(stay)} target="_blank" rel="noopener noreferrer" aria-label={`Unterkunft: ${stay.name} · Maps-Check`}><g transform={`translate(${p.x},${p.y})`} className="sketch-stay"><title>{`${stay.name} · ${stay.lat}, ${stay.lon}`}</title><rect x="-18" y="-18" width="36" height="36" rx="5" /><text textAnchor="middle" dy="6">H</text></g></a> })}
+      {(!trackSegments.length || partialTrack) && stageAccommodationConnections(stays.find((stay) => stay.id === startAccommodationId), routePoints, stays.find((stay) => stay.id === endAccommodationId)).map((connection, index) => <polyline key={index} points={line(connection)} className="sketch-stay-connection" />)}
+      {stays.map((stay) => { const p = projection.project(stay); const role = stay.id === startAccommodationId && stay.id === endAccommodationId ? 'Start / Ziel' : stay.id === startAccommodationId ? 'Start' : stay.id === endAccommodationId ? 'Ziel' : 'Unterkunft'; return <a key={stay.id} href={mapsCheckUrl(stay)} target="_blank" rel="noopener noreferrer" aria-label={`${role}: ${stay.name} · Maps-Check`}><g transform={`translate(${p.x},${p.y})`} className={`sketch-stay ${role === 'Start' ? 'sketch-stay-start' : role === 'Ziel' ? 'sketch-stay-end' : ''}`}><title>{`${role}: ${stay.name} · ${stay.lat}, ${stay.lon}`}</title><rect x="-18" y="-18" width="36" height="36" rx="5" /><text textAnchor="middle" dy="6">H</text></g></a> })}
       {points.map((point, index) => { const p = projection.project(point); const dimmed = point.status === 'parked' || !selectedIds.has(point.id); const number = routePoints.findIndex((item) => item.id === point.id) + 1; return <g key={`${point.id}-${index}`} transform={`translate(${p.x},${p.y})`} className={`sketch-point ${dimmed ? 'sketch-point-dimmed' : ''}`} tabIndex={0} role="button" aria-label={`${number > 0 ? `${number}. ` : ''}${point.name}${dimmed ? ' · geparkt oder nicht ausgewählt' : ''}`} onClick={(event) => {
         event.stopPropagation()
         if (interactionMode === 'tap') onPointAction?.(point, 'toggle')

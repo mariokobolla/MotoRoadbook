@@ -5,6 +5,7 @@ import { COUNTRY_REFERENCE_SCOPE } from './countries'
 import { db } from './database'
 import { getUndoHistory } from './undo'
 import { flushAllAutoSaves } from '../lib/autoSave'
+import { simplifyStreetGeometry } from '../lib/streetRouting'
 
 export interface RoadbookBackup {
   format: 'motoroadbook'
@@ -51,6 +52,42 @@ export interface TripArchiveScan {
 }
 
 export type TripImportMode = 'add' | 'replace'
+
+function withoutTripCaches(trip: Trip): Trip {
+  const rest = { ...trip }
+  delete rest.escapeWeatherCache
+  if (!rest.pearlChain?.streetRouting) return rest
+  return { ...rest, pearlChain: { ...rest.pearlChain, streetRouting: { ...rest.pearlChain.streetRouting, routes: {} } } }
+}
+
+function withoutStageCache(stage: Stage): Stage {
+  const rest = { ...stage }
+  delete rest.weatherCache
+  return rest
+}
+
+export function slimBackup(backup: RoadbookBackup): RoadbookBackup {
+  return { ...backup, data: { ...backup.data, trips: backup.data.trips.map(withoutTripCaches), stages: backup.data.stages.map(withoutStageCache) } }
+}
+
+export function slimTripFile(file: RoadbookTripFile): RoadbookTripFile {
+  return { ...file, data: { ...file.data, trip: withoutTripCaches(file.data.trip), stages: file.data.stages.map(withoutStageCache) } }
+}
+
+function compactTripCaches(trip: Trip): Trip {
+  const routing = trip.pearlChain?.streetRouting
+  if (!routing || !trip.pearlChain) return trip
+  const routes = Object.fromEntries(Object.entries(routing.routes).map(([key, route]) => [key, { ...route, geometry: simplifyStreetGeometry(route.geometry) }]))
+  return { ...trip, pearlChain: { ...trip.pearlChain, streetRouting: { ...routing, routes } } }
+}
+
+export function compactBackup(backup: RoadbookBackup): RoadbookBackup {
+  return { ...backup, data: { ...backup.data, trips: backup.data.trips.map(compactTripCaches) } }
+}
+
+export function compactTripFile(file: RoadbookTripFile): RoadbookTripFile {
+  return { ...file, data: { ...file.data, trip: compactTripCaches(file.data.trip) } }
+}
 
 function rows<T extends { id: string }>(value: unknown, table: string, parse: (value: unknown) => T) {
   const parsed = list(value, table).map((row, index) => {

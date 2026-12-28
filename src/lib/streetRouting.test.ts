@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { parseBrouterGeoJson, buildBrouterProfile, createDefaultStreetRouting, createStreetRouteCache, routeStreetLeg, streetLegKey } from './streetRouting'
+import { parseBrouterGeoJson, buildBrouterProfile, createDefaultStreetRouting, createStreetRouteCache, routeStreetLeg, simplifyStreetGeometry, streetLegKey } from './streetRouting'
 import type { StreetRoutingAvoidOptions } from '../types/tour'
 import { parseTrip } from './tourValidation'
 import { seedTrip, seedRoutepoints } from '../db/seed'
@@ -17,6 +17,41 @@ const osrm = {
 }
 
 describe('street routing', () => {
+  it('simplifies cache geometry to 80 m, rounds to five decimals and keeps the original distance', () => {
+    const geometry = [
+      { lat: 43.000001, lon: 17.000001 },
+      { lat: 43.0010, lon: 17.005004 },
+      { lat: 43.002009, lon: 17.010009 },
+      { lat: 43.000001, lon: 17.020001 },
+    ]
+    expect(simplifyStreetGeometry(geometry)).toEqual([
+      { lat: 43, lon: 17 }, { lat: 43.00201, lon: 17.01001 }, { lat: 43, lon: 17.02 },
+    ])
+    const routing = createDefaultStreetRouting()
+    const cache = createStreetRouteCache(seedRoutepoints[0]!, seedRoutepoints[1]!, 'moto_smooth', routing.defaultAvoid, { distanceKm: 123.456789, geometry, engine: 'osrm' })
+    expect(cache.distanceKm).toBe(123.456789)
+    expect(cache.geometry).toEqual(simplifyStreetGeometry(geometry))
+    expect(geometry[0]!.lat).toBe(43.000001)
+  })
+
+  it('keeps overview deviation within 80 m plus coordinate-rounding error', () => {
+    const geometry = Array.from({ length: 500 }, (_, index) => ({
+      lat: 43 + index * 0.00005 + Math.sin(index / 20) * 0.0002,
+      lon: 17 + index * 0.00005,
+    }))
+    const simplified = simplifyStreetGeometry(geometry)
+    const xy = (point: { lat: number; lon: number }) => ({
+      x: (point.lon - 17) * 111195 * Math.cos(43 * Math.PI / 180), y: (point.lat - 43) * 111195,
+    })
+    const distanceToLine = (point: typeof geometry[number], from: typeof geometry[number], to: typeof geometry[number]) => {
+      const p = xy(point), a = xy(from), b = xy(to), dx = b.x - a.x, dy = b.y - a.y
+      const fraction = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy)))
+      return Math.hypot(p.x - a.x - fraction * dx, p.y - a.y - fraction * dy)
+    }
+    const maximum = Math.max(...geometry.map((point) => Math.min(...simplified.slice(1).map((next, index) => distanceToLine(point, simplified[index]!, next)))))
+    expect(simplified.length).toBeLessThan(geometry.length / 4)
+    expect(maximum).toBeLessThanOrEqual(81)
+  })
   it('parses BRouter GeoJSON coordinates and measures the route geometry', () => {
     const result = parseBrouterGeoJson(geoJson)
     expect(result.engine).toBe('brouter')

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { createBackup, MotoRoadbookDatabase } from './database'
 import { createTripFile, importTripFile, parseBackupJson, parseTripArchive, parseTripFileJson, restoreBackup, validateBackup } from './backup'
 import { parseGpxRouteOrTrack } from '../lib/routeExport'
-import { saveAccommodation, setStageGpx } from './transfers'
+import { saveAccommodation, setStageGpx, setStageStreetRoute } from './transfers'
 import { loadStandardChecklist, saveStage, saveTrip, setChecklistChecked } from './planning'
 import { getUndoHistory } from './undo'
 import { drivingMinutes } from '../lib/format'
@@ -163,8 +163,9 @@ describe('single trip version files and archive index', () => {
     expect(addedStages.every((stage) => !sourceFile.data.stages.some((source) => source.id === stage.id))).toBe(true)
     expect(addedStages.every((stage) => [stage.startAccommodationId, stage.endAccommodationId].every((id) => id === undefined || addedStays.some((stay) => stay.id === id)))).toBe(true)
     const sourceStoryStage = sourceFile.data.stages.find((stage) => stage.polarstepsDraft)
-    const importedStoryStage = addedStages.find((stage) => stage.title === sourceStoryStage?.title)
-    expect(importedStoryStage?.polarstepsDraft?.selectedPointIds).toHaveLength(sourceStoryStage?.polarstepsDraft?.selectedPointIds.length ?? 0)
+    if (!sourceStoryStage?.polarstepsDraft) throw new Error('Quell-Etappe mit Polarsteps-Entwurf fehlt')
+    const importedStoryStage = addedStages.find((stage) => stage.title === sourceStoryStage.title)
+    expect(importedStoryStage?.polarstepsDraft?.selectedPointIds).toHaveLength(sourceStoryStage.polarstepsDraft.selectedPointIds.length)
     expect(importedStoryStage?.polarstepsDraft?.selectedPointIds.every((id) => addedPoints.some((point) => point.id === id))).toBe(true)
     const chain = imported.pearlChain!
     const route = Object.values(chain.streetRouting!.routes)[0]!
@@ -197,6 +198,21 @@ describe('single trip version files and archive index', () => {
 })
 
 describe('bookings and GPX persistence', () => {
+  it('saves and undoes calculated street routes, rejecting changed route coordinates', async () => {
+    const database = await openDatabase()
+    const stage = (await database.stages.toArray())[0]!
+    const points = await database.routepoints.toArray(), stays = await database.accommodations.toArray()
+    const route = { name: 'Straßenroute', source: 'route' as const, distanceSource: 'street-routing' as const, segments: [[{ lat: 43, lon: 17 }, { lat: 43.1, lon: 17.1 }]], distanceKm: 25.123456, importedAt: new Date().toISOString() }
+    await setStageStreetRoute(stage, points, stays, route, database)
+    expect(await database.stages.get(stage.id)).toMatchObject({ importedTrack: route, estimatedDistanceKm: route.distanceKm })
+    const awaitedBackup = await createBackup(database)
+    expect(() => validateBackup(awaitedBackup)).not.toThrow()
+    await getUndoHistory(database).undo()
+    expect(await database.stages.get(stage.id)).toEqual(stage)
+    await database.routepoints.update(stage.routepointIds[0]!, { lat: 40 })
+    await expect(setStageStreetRoute(stage, points, stays, route, database)).rejects.toThrow(/zwischenzeitlich/)
+    expect(await database.stages.get(stage.id)).toEqual(stage)
+  })
   it('atomically imports track, distance and calibrated speed with one Undo and preserves unrelated later notes', async () => {
     const database = await openDatabase(), stage = (await database.stages.toArray())[0]!
     await database.stages.update(stage.id, { estimatedDistanceKm: 0, averageSpeedKmh: 0 })

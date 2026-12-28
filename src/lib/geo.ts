@@ -36,6 +36,12 @@ export function trackDistanceKm(segments: readonly (readonly Coordinates[])[]) {
   return distance
 }
 
+export function stageAccommodationConnections(start: Coordinates | undefined, points: readonly Coordinates[], end: Coordinates | undefined): Coordinates[][] {
+  const first = points[0], last = points[points.length - 1]
+  const pairs: (Coordinates | undefined)[][] = points.length ? [[start, first], [last, end]] : [[start, end]]
+  return pairs.flatMap(([from, to]) => from && to && validCoordinates(from) && validCoordinates(to) && (from.lat !== to.lat || from.lon !== to.lon) ? [[from, to]] : [])
+}
+
 export function assertUniquePoints(points: Routepoint[]) {
   if (new Set(points.map((point) => point.id)).size !== points.length) throw new Error('Jedes Ziel darf in der Perlenkette nur einmal vorkommen.')
   if (points.some((point) => !validCoordinates(point))) throw new Error('Die Perlenkette enthält ungültige GPS-Koordinaten.')

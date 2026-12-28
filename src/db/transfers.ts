@@ -1,9 +1,10 @@
-import type { Accommodation } from '../types/tour'
+import type { Accommodation, ImportedTrack, Routepoint, Stage } from '../types/tour'
 import type { ParsedGpx } from '../lib/routeExport'
 import { parseAccommodation, parseImportedTrack } from '../lib/tourValidation'
 import { db } from './database'
 import { mutate } from './undo'
 import { averageSpeedFromDuration } from '../lib/drivingTime'
+import { stageRoutingPath } from '../lib/streetRouting'
 
 export async function saveAccommodation(stay: Accommodation, stageId: string, field: 'startAccommodationId' | 'endAccommodationId', isNew: boolean, database = db) {
   const checked = parseAccommodation(stay)
@@ -51,6 +52,26 @@ export async function setStageGpx(tripId: string, stageId: string, parsed: Parse
       stage.importedTrack = track
       stage.estimatedDistanceKm = track.distanceKm
     } else delete stage.importedTrack
+    await database.stages.put(stage)
+  })
+}
+
+export async function setStageStreetRoute(expected: Stage, points: Routepoint[], accommodations: Accommodation[], route: ImportedTrack, database = db) {
+  const track = parseImportedTrack(route)
+  if (track.distanceSource !== 'street-routing' || track.partial) throw new Error('Eine vollständig berechnete Straßenroute ist erforderlich.')
+  const originalPath = stageRoutingPath(expected, points, accommodations)
+  await mutate(database, expected.tripId, 'Straßenroute übernommen', [database.stages, database.routepoints, database.accommodations], async () => {
+    const stage = await database.stages.get(expected.id)
+    if (!stage || stage.tripId !== expected.tripId) throw new Error('Etappe nicht mehr vorhanden.')
+    const keys = ['routepointIds', 'startAccommodationId', 'endAccommodationId', 'importedTrack', 'estimatedDistanceKm', 'type'] as const
+    if (keys.some((key) => JSON.stringify(stage[key]) !== JSON.stringify(expected[key]))) throw new Error('Die Etappenroute wurde zwischenzeitlich geändert. Bitte neu berechnen.')
+    const currentPoints = await database.routepoints.bulkGet(stage.routepointIds)
+    const currentStays = await database.accommodations.bulkGet([stage.startAccommodationId ?? '', stage.endAccommodationId ?? ''])
+    const currentPath = stageRoutingPath(stage, currentPoints.filter((point): point is Routepoint => !!point), currentStays.filter((stay): stay is Accommodation => !!stay))
+    if (JSON.stringify(originalPath) !== JSON.stringify(currentPath)) throw new Error('Ziele oder Unterkünfte wurden zwischenzeitlich verschoben. Bitte neu berechnen.')
+    if (stage.type === 'rest' || stage.averageSpeedKmh <= 0) throw new Error('Für eine Straßenroute eine Fahretappe mit positiver Durchschnittsgeschwindigkeit wählen.')
+    stage.importedTrack = track
+    stage.estimatedDistanceKm = track.distanceKm
     await database.stages.put(stage)
   })
 }

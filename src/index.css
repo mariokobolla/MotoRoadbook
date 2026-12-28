@@ -695,7 +695,12 @@ input[type="file"]::file-selector-button { background: var(--green-soft); color:
 
 .undo-controls { min-width: 0; max-width: 100%; }
 .map-mode-controls { display: flex; flex-wrap: wrap; gap: 12px 24px; padding: 12px; }
-.route-stay-icon { display: grid; place-items: center; background: var(--surface); color: var(--green); border: 2px solid var(--green); border-radius: 6px; font-size: 16px; font-weight: bold; }
+.route-map .route-stay-icon { display: flex; align-items: center; justify-content: center; box-sizing: border-box; background: var(--surface); color: var(--green); border: 3px solid var(--green); border-radius: 6px; font-size: 16px; line-height: 1; font-weight: bold; }
+.route-map .route-stay-start { border-color: #326b9a; }
+.route-map .route-stay-end { border-color: #a34d4d; }
+.sketch-stay-connection { fill: none; stroke: #667085; stroke-width: 3; stroke-dasharray: 6 8; opacity: .7; }
+.sketch-stay.sketch-stay-start rect { stroke: #326b9a; }
+.sketch-stay.sketch-stay-end rect { stroke: #a34d4d; }
 .map-mode-controls label { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; font-size: .875rem; }
 .map-mode-controls select { min-height: 44px; max-width: 100%; border: 1px solid var(--line); background: var(--surface); padding: 8px; border-radius: 6px; }
 .offline-route-svg { width: 100%; display: block; min-height: 240px; }

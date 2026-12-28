@@ -6,6 +6,8 @@ import { seedRoutepoints, seedStages, seedTrip } from './seed'
 import { addCalendarDays, previewDays } from '../lib/stageCutter'
 import type { PearlChainPlan } from '../types/tour'
 import { getUndoHistory } from './undo'
+import { createDefaultStreetRouting, createStreetRouteCache, streetLegKey } from '../lib/streetRouting'
+import { validateBackup } from './backup'
 
 const databases: MotoRoadbookDatabase[] = []
 async function openDatabase() {
@@ -221,6 +223,33 @@ describe('atomic planning operations', () => {
     expect(routeIds).toEqual([...roundtripPlan.pointIds, roundtripPlan.pointIds[0]])
     expect(routeIds.every((id) => !id.includes('::roundtrip'))).toBe(true)
     expect(created.at(-1)?.title).toContain('Rückkehr')
+  })
+  it('adopts only fully routed days with exact cached distances and preserves undo and backup validation', async () => {
+    const database = await openDatabase()
+    const routing = createDefaultStreetRouting()
+    const [a, b, c] = seedRoutepoints
+    for (const [from, to, distanceKm] of [[a!, b!, 42.123456], [b!, c!, 31.765432]] as const) {
+      routing.routes[streetLegKey(from.id, to.id)] = createStreetRouteCache(from, to, 'moto_smooth', routing.defaultAvoid, {
+        distanceKm, geometry: [{ lat: from.lat, lon: from.lon }, { lat: to.lat, lon: to.lon }], engine: 'osrm',
+      })
+    }
+    const previous = await database.stages.toArray()
+    const created = await adoptPearlChain(seedTrip.id, { ...plan, streetRouting: routing }, previous, true, database)
+    expect(created.map((stage) => stage.importedTrack?.distanceKm)).toEqual([42.123456, 31.765432])
+    expect(created[1]?.importedTrack?.segments).toEqual([routing.routes[streetLegKey(b!.id, c!.id)]!.geometry])
+    const awaitedBackup = await createBackup(database)
+    expect(() => validateBackup(awaitedBackup)).not.toThrow()
+    await getUndoHistory(database).undo()
+    expect(await database.stages.toArray()).toEqual(previous)
+
+    delete routing.routes[streetLegKey(b!.id, c!.id)]
+    const mixed = await adoptPearlChain(seedTrip.id, { ...plan, cutAfterPointIds: [], streetRouting: routing }, previous, true, database)
+    expect(mixed[0]?.importedTrack).toMatchObject({ partial: true, distanceKm: 42.123456, segments: [routing.routes[streetLegKey(a!.id, b!.id)]!.geometry] })
+    expect(mixed[0]!.estimatedDistanceKm).toBeGreaterThan(42.123456)
+    const mixedBackup = await createBackup(database)
+    expect(() => validateBackup(mixedBackup)).not.toThrow()
+    await saveStage({ ...mixed[0]!, title: 'Neuer Titel' }, false, database)
+    await expect(saveStage({ ...mixed[0]!, estimatedDistanceKm: 1 }, false, database)).rejects.toThrow(/GPX-Distanz/)
   })
   it('rejects foreign/missing points and empty adoption without changing existing stages', async () => {
     const database = await openDatabase()

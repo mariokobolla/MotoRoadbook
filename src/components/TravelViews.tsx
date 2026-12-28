@@ -16,7 +16,7 @@ import { RoutepointForm } from './RoutepointForm'
 import { StageForm } from './StageForm'
 import { AccommodationForm } from './AccommodationForm'
 import { BackupImporter } from './BackupImporter'
-import { downloadText } from '../lib/files'
+import { downloadText, jsonFileSize } from '../lib/files'
 import { SpeakButton } from './SpeakButton'
 import { BookingSearch } from './BookingSearch'
 import type { GuardianPosition } from '../lib/tourGuardian'
@@ -28,7 +28,7 @@ import { AutoSaveStatus } from './AutoSaveStatus'
 import { PositionAdjustButton } from './PositionAdjustButton'
 import { parseCoordinateInput, coordinateInputError } from '../lib/gpsParse'
 import { saveAccommodation } from '../db/transfers'
-import { createTripFile } from '../db/backup'
+import { compactBackup, compactTripFile, createTripFile, readTripFile, slimBackup, slimTripFile } from '../db/backup'
 import { tripFileName } from '../lib/tripFiles'
 import { readApiKey } from '../lib/settings'
 import { buildRegulationsPrompt } from '../lib/regulations'
@@ -245,7 +245,7 @@ function StagePlannerContent({ trip, stages, points, accommodations, selectedId,
         <div className="section-title"><span className="badge">{stageLabels[stage.type]}</span><span className="muted text-sm">{formatDate(stage.date, { weekday: 'long', day: 'numeric', month: 'long' })}</span></div>
         <h2 className="detail-title">{stage.title}</h2>
         <div className="stage-metrics">
-          <span><Route size={18} aria-hidden="true" /><strong>{formatKm(stage.estimatedDistanceKm)} km</strong>{stage.importedTrack ? 'GPX-Stützpunkt-Distanz' : 'geschätzte Distanz'}</span>
+          <span><Route size={18} aria-hidden="true" /><strong>{formatKm(stage.estimatedDistanceKm)} km</strong>{stage.importedTrack?.partial ? 'teilweise geschätzte Distanz' : stage.importedTrack?.distanceSource ? 'Straßenrouten-Distanz' : stage.importedTrack ? 'GPX-Stützpunkt-Distanz' : 'geschätzte Distanz'}</span>
           <span><Clock3 size={18} aria-hidden="true" /><strong>{driving === undefined ? 'Offen' : formatMinutes(driving)}</strong>reine Fahrzeit (ca.)</span>
           <span><Flag size={18} aria-hidden="true" /><strong>{formatMinutes(stayMinutes)}</strong>geplante Stopps</span>
         </div>
@@ -264,7 +264,7 @@ function StagePlannerContent({ trip, stages, points, accommodations, selectedId,
         <Suspense fallback={<p role="status">Wetterkarte wird geöffnet …</p>}><StageWeather key={stage.id} stage={stage} {...(stageWeatherLocation(stage, points, accommodations) ? { location: stageWeatherLocation(stage, points, accommodations)! } : {})} /></Suspense>
         <Suspense fallback={<p role="status">Tour-Taktung wird geöffnet …</p>}><DayPlanning key={stage.id} stage={stage} points={points} accommodations={accommodations} /></Suspense>
         <Suspense fallback={<p className="page-hint" role="status">Routen-Austausch wird geöffnet …</p>}><StageRouteActions key={stage.id} trip={trip} stage={stage} stages={stages} points={points} accommodations={accommodations} /></Suspense>
-        <Suspense fallback={<p className="page-hint" role="status">Karte wird geöffnet …</p>}>        <RouteMap points={selectedPoints}         accommodations={selectedStays} {...(stage.importedTrack ? { trackSegments: stage.importedTrack.segments } : {})} {...(gpsPosition ? { gpsPosition } : {})} /></Suspense>
+        <Suspense fallback={<p className="page-hint" role="status">Karte wird geöffnet …</p>}>        <RouteMap points={selectedPoints} accommodations={selectedStays} {...(stage.startAccommodationId ? { startAccommodationId: stage.startAccommodationId } : {})} {...(stage.endAccommodationId ? { endAccommodationId: stage.endAccommodationId } : {})} {...(stage.importedTrack ? { trackSegments: stage.importedTrack.segments, partialTrack: !!stage.importedTrack.partial } : {})} {...(gpsPosition ? { gpsPosition } : {})} /></Suspense>
         <div className="stays-grid">
           {([
             ['Start-Unterkunft', stage.startAccommodationId, 'startAccommodationId'],
@@ -434,13 +434,35 @@ export function BackupView({ trip, onTripImported }: { trip?: Trip; onTripImport
   const [tripCommitMessage, setTripCommitMessage] = useState('')
   const [incrementTripVersion, setIncrementTripVersion] = useState(true)
   const [tripExportMessage, setTripExportMessage] = useState('')
+  const [slim, setSlim] = useState(false)
+  const [sizes, setSizes] = useState<{ backup: string; trip?: string } | null>(null)
+  const [sizeError, setSizeError] = useState('')
+  useEffect(() => {
+    let active = true
+    async function estimate() {
+      try {
+        const backup = await createBackup()
+        const file = trip ? await readTripFile(trip.id) : undefined
+        if (active) {
+          setSizes({
+            backup: jsonFileSize(JSON.stringify(slim ? slimBackup(backup) : compactBackup(backup))),
+            ...(file ? { trip: jsonFileSize(JSON.stringify(slim ? slimTripFile(file) : compactTripFile(file))) } : {}),
+          })
+          setSizeError('')
+        }
+      } catch (error) { if (active) { setSizes(null); setSizeError(`Größenschätzung fehlgeschlagen: ${error instanceof Error ? error.message : String(error)}`) } }
+    }
+    void estimate()
+    return () => { active = false }
+  }, [slim, trip])
   async function download() {
     setBusy(true)
     setMessage('')
     try {
       const backup = await createBackup()
-      downloadText(`motoroadbook-backup-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(backup, null, 2), 'application/json')
-      setMessage('Backup erstellt und Download gestartet. Bitte die Datei sicher aufbewahren.')
+      const text = JSON.stringify(slim ? slimBackup(backup) : compactBackup(backup))
+      downloadText(`motoroadbook-backup-${new Date().toISOString().slice(0, 10)}.json`, text, 'application/json')
+      setMessage(`Backup erstellt (${jsonFileSize(text)}) und Download gestartet. Bitte die Datei sicher aufbewahren.`)
     } catch (error) {
       setMessage(`Export fehlgeschlagen: ${error instanceof Error ? error.message : String(error)}`)
     } finally {
@@ -464,14 +486,15 @@ export function BackupView({ trip, onTripImported }: { trip?: Trip; onTripImport
     setBusy(true); setTripExportMessage('')
     try {
       const file = await createTripFile(trip.id, tripCommitMessage, incrementTripVersion)
-      downloadText(tripFileName(file), JSON.stringify(file, null, 2), 'application/json')
-      setTripExportMessage(`Einzelreise v${file.version} erstellt; Download gestartet.`)
+      const text = JSON.stringify(slim ? slimTripFile(file) : compactTripFile(file))
+      downloadText(tripFileName(file), text, 'application/json')
+      setTripExportMessage(`Einzelreise v${file.version} erstellt (${jsonFileSize(text)}); Download gestartet.`)
     } catch (error) { setTripExportMessage(`Einzelreise-Export fehlgeschlagen: ${error instanceof Error ? error.message : String(error)}`) } finally { setBusy(false) }
   }
   return (
     <div className="backup-layout">
-      <section className="panel backup-card"><span className="large-icon"><ArrowDownToLine size={30} aria-hidden="true" /></span><span className="eyebrow">DEINE DATEN GEHÖREN DIR</span><h2>Ein Backup für alle Wege.</h2><p>Exportiere alle Reisen, Etappen, Ziele, Unterkünfte, Länderinfos und Checklisten als vollständige JSON-Datei. Direkt von deinem Gerät, ohne Cloud und ohne Konto.</p><button className="button primary" onClick={download} disabled={busy}><ArrowDownToLine size={18} aria-hidden="true" />{busy ? 'Exportiert …' : 'JSON-Backup herunterladen'}</button><p className="feedback" role="status">{message}</p>
-        {trip && <div className="single-trip-export"><h3>Aktive Reise einzeln exportieren</h3><p className="page-hint">Nur „{trip.name}“ mit ihren zugehörigen Datensätzen. Das vollständige JSON-Backup bleibt davon unabhängig.</p><label className="story-field">Versionsnotiz / Commit-Message<input maxLength={160} value={tripCommitMessage} onChange={(event) => setTripCommitMessage(event.target.value)} placeholder="z. B. Koman-Fähre raus, mehr Durmitor" /></label><label className="story-consent"><input type="checkbox" checked={incrementTripVersion} onChange={(event) => setIncrementTripVersion(event.target.checked)} /><span>Versionsnummer beim Export erhöhen (v{(trip.version ?? 1) + (incrementTripVersion ? 1 : 0)})</span></label><button className="button secondary" onClick={() => { void downloadTrip() }} disabled={busy || !tripCommitMessage.trim()}><ArrowDownToLine size={17} aria-hidden="true" />Einzelreise-JSON herunterladen</button><p className="feedback" role="status">{tripExportMessage}</p></div>}
+      <section className="panel backup-card"><span className="large-icon"><ArrowDownToLine size={30} aria-hidden="true" /></span><span className="eyebrow">DEINE DATEN GEHÖREN DIR</span><h2>Ein Backup für alle Wege.</h2><p>Exportiere alle Reisen, Etappen, Ziele, Unterkünfte, Länderinfos und Checklisten als JSON-Datei. Direkt von deinem Gerät, ohne Cloud und ohne Konto.</p><label className="story-consent"><input type="checkbox" checked={slim} onChange={(event) => setSlim(event.target.checked)} /><span>Schlankes Backup (ohne Wetter- &amp; Routen-Cache)</span></label><p className="page-hint">Gilt für beide Exporte. Wetterdaten und Perlenketten-Routencache fehlen; Einstellungen, berechnete Etappenrouten und importierte GPX-Spuren bleiben erhalten. Lokale Daten werden nicht verändert.</p><button className="button primary" onClick={download} disabled={busy}><ArrowDownToLine size={18} aria-hidden="true" />{busy ? 'Exportiert …' : 'JSON-Backup herunterladen'}{!busy && sizes && <span aria-hidden="true"> (ca. {sizes.backup})</span>}</button><p className="feedback" role="status">{message || sizeError}</p>
+        {trip && <div className="single-trip-export"><h3>Aktive Reise einzeln exportieren</h3><p className="page-hint">Nur „{trip.name}“ mit ihren zugehörigen Datensätzen. Das vollständige JSON-Backup bleibt davon unabhängig.</p><label className="story-field">Versionsnotiz / Commit-Message<input maxLength={160} value={tripCommitMessage} onChange={(event) => setTripCommitMessage(event.target.value)} placeholder="z. B. Koman-Fähre raus, mehr Durmitor" /></label><label className="story-consent"><input type="checkbox" checked={incrementTripVersion} onChange={(event) => setIncrementTripVersion(event.target.checked)} /><span>Versionsnummer beim Export erhöhen (v{(trip.version ?? 1) + (incrementTripVersion ? 1 : 0)})</span></label><button className="button secondary" onClick={() => { void downloadTrip() }} disabled={busy || !tripCommitMessage.trim()}><ArrowDownToLine size={17} aria-hidden="true" />Einzelreise-JSON herunterladen{sizes?.trip && <span aria-hidden="true"> (ca. {sizes.trip})</span>}</button><p className="feedback" role="status">{tripExportMessage}</p></div>}
         <div className="backup-includes">{['Alle Reisen & Notizen', 'Etappen & Fährinformationen', 'Ziele & Unterkünfte', 'Länder- & Reiseinfos', 'Packliste & Motorrad-Check'].map((text) => <span key={text}><Check size={16} aria-hidden="true" />{text}</span>)}</div></section>
       <section className="panel backup-info"><ShieldCheck size={27} aria-hidden="true" /><h2>Lokal. Privat. Offline.</h2><p>Deine Planung liegt in der IndexedDB dieses Browsers. Nach dem ersten vollständigen Laden und dem Offline-Bereit-Hinweis lässt sich die App ohne Netz öffnen. Perlenketten, GPX-Geometrie und Story-Entwürfe sind im Export enthalten; lokale API-Keys nicht.</p><p>Browserdaten löschen, privater Modus oder ein Gerätewechsel können lokale Daten entfernen. Ein Export ist deshalb dein wichtigstes Sicherheitsnetz.</p><button className="button secondary" onClick={persist}>Dauerhaften Speicher anfragen</button><p className="feedback" role="status">{storageMessage}</p><div className="notice"><StickyNote size={18} aria-hidden="true" /><p>Für den Gerätewechsel zuerst exportieren und die Datei über OneDrive übertragen. Der bestätigte Import ersetzt den lokalen Stand. Kartenkacheln und externe Webseiten werden nicht mitgesichert.</p></div><h3>Auf dem Smartphone installieren</h3><p>Android/Chrome: Browsermenü → „App installieren“. iPhone/Safari: Teilen → „Zum Home-Bildschirm“. Installation über HTTPS, lokal am Laptop auch über localhost.</p></section>
       <BackupImporter onTripImported={(imported) => onTripImported?.(imported)} />

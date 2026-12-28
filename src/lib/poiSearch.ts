@@ -124,19 +124,41 @@ export function fromOverpassPoi(poi: OsmPoi, center: Coordinates): PoiSearchResu
   }
 }
 
-export async function fetchFastPois(center: Coordinates, kind: PoiSearchKind, signal?: AbortSignal) {
+export async function fetchFastPois(center: Coordinates, kind: PoiSearchKind, signal?: AbortSignal, maxRadiusKm = 10) {
   if (!validCoordinates(center)) throw new Error('POI-Suche: gültige Suchkoordinaten erforderlich.')
+  if (!Number.isFinite(maxRadiusKm) || maxRadiusKm <= 0 || maxRadiusKm > 10) throw new Error('POI-Suche: Radius zwischen mehr als 0 und 10 km erforderlich.')
   const query = kind === 'fuel' ? 'Tankstelle' : 'Café Restaurant Hotel Sehenswürdigkeit Ort'
+  const angular = maxRadiusKm / 6371.0088
+  const latitude = center.lat * Math.PI / 180
+  const latitudeDelta = angular * 180 / Math.PI
+  const longitudeDelta = Math.abs(latitude) + angular >= Math.PI / 2
+    ? 180 : Math.asin(Math.sin(angular) / Math.cos(latitude)) * 180 / Math.PI
+  const crossesDateLine = center.lon - longitudeDelta < -180 || center.lon + longitudeDelta > 180
+  const bbox = [
+    crossesDateLine ? -180 : center.lon - longitudeDelta,
+    Math.max(-90, center.lat - latitudeDelta),
+    crossesDateLine ? 180 : center.lon + longitudeDelta,
+    Math.min(90, center.lat + latitudeDelta),
+  ]
+  const photonUrl = boundedUrl('https://photon.komoot.io/api', {
+    q: query, lat: String(center.lat), lon: String(center.lon), zoom: '12',
+    location_bias_scale: '0.1', lang: 'de', limit: '15', bbox: bbox.join(','),
+  })
+  const tags = kind === 'fuel' ? ['amenity:fuel'] : [
+    'amenity:cafe', 'amenity:restaurant', 'amenity:fast_food', 'amenity:bar', 'amenity:biergarten',
+    'amenity:fuel', 'tourism:hotel', 'tourism:guest_house', 'tourism:motel', 'tourism:hostel',
+    'tourism:camp_site', 'tourism:attraction', 'tourism:viewpoint', 'tourism:museum',
+    'historic:castle', 'historic:monument', 'leisure:zoo', 'leisure:theme_park', 'place',
+  ]
+  for (const tag of tags) photonUrl.searchParams.append('osm_tag', tag)
   const [photon, wikipedia] = await Promise.all([
-    fetchJson(boundedUrl('https://photon.komoot.io/api', {
-      q: query, lat: String(center.lat), lon: String(center.lon), zoom: '12',
-      location_bias_scale: '0.1', lang: 'de', limit: '15',
-    }), signal),
+    fetchJson(photonUrl, signal),
     fetchJson(boundedUrl('https://de.wikipedia.org/w/api.php', {
       origin: '*', action: 'query', list: 'geosearch', gscoord: `${center.lat}|${center.lon}`,
-      gsradius: '10000', gslimit: '15', format: 'json',
+      gsradius: String(Math.max(1, Math.round(maxRadiusKm * 1000))), gslimit: '15', format: 'json',
     }), signal),
   ])
   const pois = [...parsePhotonResponse(photon, center, kind), ...parseWikipediaGeoSearch(wikipedia, center)]
+    .filter((poi) => poi.distanceKm <= maxRadiusKm)
   return { pois: pois.sort((a, b) => a.distanceKm - b.distanceKm), fetchedAt: new Date().toISOString(), sources: ['Photon', 'Wikipedia GeoSearch'] }
 }

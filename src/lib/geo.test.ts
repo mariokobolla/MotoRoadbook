@@ -1,10 +1,18 @@
 import { describe, expect, it } from 'vitest'
-import { estimatedRoadKm, haversineKm, isRoutepointDimmed, mapsCheckUrl, nearestNeighbor, sortPointsAlongCorridor } from './geo'
+import { estimatedRoadKm, haversineKm, isRoutepointDimmed, mapsCheckUrl, nearestNeighbor, sortPointsAlongCorridor, stageAccommodationConnections } from './geo'
 import type { Routepoint } from '../types/tour'
 
 const point = (id: string, lon: number): Routepoint => ({ id, tripId: 'trip', name: id, category: 'other', lat: 0, lon, stayMinutes: 0, description: '', links: [] })
 
 describe('geographic estimates', () => {
+  it('connects accommodations directly when the day has no intermediate points', () => {
+    const start = { lat: 43, lon: 17 }, end = { lat: 44, lon: 18 }
+    expect(stageAccommodationConnections(start, [], end)).toEqual([[start, end]])
+    expect(stageAccommodationConnections(start, [], undefined)).toEqual([])
+    expect(stageAccommodationConnections(start, [], start)).toEqual([])
+    const via = { lat: 43.5, lon: 17.5 }
+    expect(stageAccommodationConnections(start, [via], end)).toEqual([[start, via], [via, end]])
+  })
   it('estimates Berlin–Paris, preserves symmetry and applies exactly the requested 1.35 road factor', () => {
     const berlin = { lat: 52.52, lon: 13.405 }, paris = { lat: 48.8566, lon: 2.3522 }
     expect(haversineKm(berlin, paris)).toBeCloseTo(877.46, 2)

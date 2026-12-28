@@ -65,7 +65,7 @@ export const db = new MotoRoadbookDatabase()
 
 export async function createBackup(database: MotoRoadbookDatabase = db) {
   return database.transaction('r', database.tables, async () => ({
-    format: 'motoroadbook',
+    format: 'motoroadbook' as const,
     schemaVersion: database.verno,
     exportedAt: new Date().toISOString(),
     data: {

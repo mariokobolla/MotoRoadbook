@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fetchFastPois, parsePhotonResponse, parseWikipediaGeoSearch } from './poiSearch'
+import { haversineKm } from './geo'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -43,14 +44,55 @@ describe('fast Photon and Wikipedia POI search', () => {
     expect(fetch).toHaveBeenCalledTimes(2)
     const urls = fetch.mock.calls.map(([url]) => new URL(String(url)))
     expect(urls[0]!.origin + urls[0]!.pathname).toBe('https://photon.komoot.io/api')
-    expect(Object.fromEntries(urls[0]!.searchParams)).toEqual({
-      q: 'Café Restaurant Hotel Sehenswürdigkeit Ort', lat: '43.3', lon: '17.8', zoom: '12',
-      location_bias_scale: '0.1', lang: 'de', limit: '15',
-    })
+    expect(urls[0]!.searchParams.get('q')).toBe('Café Restaurant Hotel Sehenswürdigkeit Ort')
+    const bbox = urls[0]!.searchParams.get('bbox')!.split(',').map(Number)
+    expect(bbox[0]).toBeLessThan(center.lon)
+    expect(bbox[1]).toBeLessThan(center.lat)
+    expect(bbox[2]).toBeGreaterThan(center.lon)
+    expect(bbox[3]).toBeGreaterThan(center.lat)
+    expect(haversineKm(center, { lat: bbox[1]!, lon: center.lon })).toBeCloseTo(10, 5)
+    expect(haversineKm(center, { lat: bbox[3]!, lon: center.lon })).toBeCloseTo(10, 5)
+    expect(urls[0]!.searchParams.getAll('osm_tag')).toEqual(expect.arrayContaining(['amenity:cafe', 'amenity:restaurant', 'amenity:fuel']))
     expect(urls[1]!.searchParams.get('origin')).toBe('*')
     expect(urls[1]!.searchParams.get('gscoord')).toBe('43.3|17.8')
     expect(urls[1]!.searchParams.get('gsradius')).toBe('10000')
     expect(urls[1]!.searchParams.get('gslimit')).toBe('15')
     expect(urls[1]!.searchParams.get('format')).toBe('json')
+  })
+
+  it('excludes remote results and sorts remaining results by haversine distance', async () => {
+    const feature = (id: number, lon: number, lat: number) => ({
+      properties: { osm_key: 'tourism', osm_value: 'hotel', osm_id: id, name: String(id) }, geometry: { coordinates: [lon, lat] },
+    })
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ features: [feature(1, 13.4, 52.5), feature(2, 17.82, 43.3), feature(3, 17.801, 43.3)] })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ query: { geosearch: [] } })))
+    vi.stubGlobal('fetch', fetch)
+    const result = await fetchFastPois(center, 'pause', undefined, 5)
+    expect(result.pois.map((poi) => poi.id)).toEqual(['3', '2'])
+    expect(result.pois.every((poi) => poi.distanceKm <= 5)).toBe(true)
+    expect(new URL(String(fetch.mock.calls[1]![0])).searchParams.get('gsradius')).toBe('5000')
+  })
+
+  it('keeps points just inside the selected radius and removes points just outside it', async () => {
+    const latAt = (km: number) => center.lat + km / 6371.0088 * 180 / Math.PI
+    const feature = (id: number, lat: number) => ({
+      properties: { osm_key: 'amenity', osm_value: 'fuel', osm_id: id }, geometry: { coordinates: [center.lon, lat] },
+    })
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ features: [feature(1, latAt(4.999)), feature(2, latAt(5.001))] })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ query: { geosearch: [] } })))
+    vi.stubGlobal('fetch', fetch)
+    const result = await fetchFastPois(center, 'fuel', undefined, 5)
+    expect(result.pois.map((poi) => poi.id)).toEqual(['1'])
+    expect(new URL(String(fetch.mock.calls[0]![0])).searchParams.getAll('osm_tag')).toEqual(['amenity:fuel'])
+  })
+
+  it('returns an empty result if every service supplies distant hits', async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ features: [{ properties: { osm_key: 'tourism', osm_value: 'hotel', osm_id: 1 }, geometry: { coordinates: [13.4, 52.5] } }] })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ query: { geosearch: [{ pageid: 2, title: 'Fern', lat: 52.5, lon: 13.4 }] } })))
+    vi.stubGlobal('fetch', fetch)
+    expect((await fetchFastPois(center, 'pause', undefined, 5)).pois).toEqual([])
   })
 })
