@@ -1,7 +1,7 @@
 import type { Accommodation, ChecklistItem, PearlChainPlan, Routepoint, Stage, Trip } from '../types/tour'
 import { mapsCheckUrl, type Coordinates } from '../lib/geo'
 import { optionalHttpUrl, parseIdeaValues, type RoutepointIdea } from '../lib/ideaImport'
-import { addCalendarDays, previewDays } from '../lib/stageCutter'
+import { addCalendarDays, expandRoundtrip, previewDays } from '../lib/stageCutter'
 import { timeMinutes } from '../lib/sunset'
 import { db, type MotoRoadbookDatabase } from './database'
 import { parseChecklistItem, parseTrip } from '../lib/tourValidation'
@@ -10,6 +10,7 @@ import { standardChecklist } from './checklistSeed'
 import { parseEmergencyPackage, type EmergencyPackage } from '../lib/emergency'
 import { getUndoHistory, mutate } from './undo'
 import { flushAllAutoSaves } from '../lib/autoSave'
+import { readTripFile, remapTripFileIds, validateTripFile } from './backup'
 
 async function requireTrip(tripId: string, database: MotoRoadbookDatabase) {
   const trip = await database.trips.get(tripId)
@@ -28,9 +29,14 @@ export async function saveTrip(trip: Trip, isNew: boolean, database = db) {
     const saved: Trip = { ...existing, ...checked }
     if (existing?.pearlChain) saved.pearlChain = existing.pearlChain
     else delete saved.pearlChain
-    for (const key of ['emergencyNotes', 'escapeWeatherCache', 'journalEntries', 'logPlanningChanges', 'prologDraft'] as const) {
+    for (const key of ['version', 'commitMessage', 'parentTripName', 'parentVersion', 'branchedAt', 'emergencyNotes', 'escapeWeatherCache', 'journalEntries', 'logPlanningChanges', 'prologDraft'] as const) {
       delete saved[key]
     }
+    if (existing?.version !== undefined) saved.version = existing.version
+    if (existing?.commitMessage !== undefined) saved.commitMessage = existing.commitMessage
+    if (existing?.parentTripName !== undefined) saved.parentTripName = existing.parentTripName
+    if (existing?.parentVersion !== undefined) saved.parentVersion = existing.parentVersion
+    if (existing?.branchedAt !== undefined) saved.branchedAt = existing.branchedAt
     if (existing?.emergencyNotes !== undefined) saved.emergencyNotes = existing.emergencyNotes
     if (existing?.escapeWeatherCache) saved.escapeWeatherCache = existing.escapeWeatherCache
     if (existing?.journalEntries) saved.journalEntries = existing.journalEntries
@@ -46,6 +52,40 @@ export async function saveTrip(trip: Trip, isNew: boolean, database = db) {
     }
     return saved
   })
+}
+
+export async function branchTrip(tripId: string, commitMessage: string, database = db) {
+  const message = commitMessage.trim()
+  if (!message) throw new Error('Bitte eine kurze Versionsnotiz für die Variante eingeben.')
+  const original = await requireTrip(tripId, database)
+  const parentVersion = original.version ?? 1
+  if (parentVersion >= Number.MAX_SAFE_INTEGER) throw new Error('Die Reiseversion kann nicht weiter erhöht werden.')
+  const source = await readTripFile(tripId, database)
+  const branch = remapTripFileIds(source)
+  const branchedTrip: Trip = {
+    ...branch.data.trip,
+    version: parentVersion + 1,
+    commitMessage: message,
+    parentTripName: original.name,
+    parentVersion,
+    branchedAt: new Date().toISOString(),
+  }
+  branch.data.trip = branchedTrip
+  branch.version = parentVersion + 1
+  branch.commitMessage = message
+  branch.parentTripName = original.name
+  const checked = validateTripFile(branch)
+  await flushAllAutoSaves()
+  await database.transaction('rw', database.tables, async () => {
+    if (await database.trips.get(branchedTrip.id)) throw new Error('Die neue Varianten-ID ist bereits vorhanden. Bitte erneut versuchen.')
+    await database.trips.add(checked.data.trip)
+    await database.countryInfos.bulkAdd(checked.data.countryInfos)
+    await database.accommodations.bulkAdd(checked.data.accommodations)
+    await database.routepoints.bulkAdd(checked.data.routepoints)
+    await database.stages.bulkAdd(checked.data.stages)
+    await database.checklistItems.bulkAdd(checked.data.checklistItems)
+  })
+  return checked.data.trip
 }
 
 export async function deleteTrip(tripId: string, confirmed: boolean, database = db) {
@@ -123,7 +163,7 @@ export async function importIdeas(tripId: string, ideas: RoutepointIdea[], datab
   const checked = parseIdeaValues(ideas)
   return mutate(database, tripId, 'Ziele importiert', [database.trips, database.routepoints], async () => {
     await requireTrip(tripId, database)
-    const points: Routepoint[] = checked.map((idea) => ({ ...idea, id: crypto.randomUUID(), tripId, links: [], googleMapsUrl: mapsCheckUrl(idea) }))
+    const points: Routepoint[] = checked.map((idea) => ({ ...idea, id: crypto.randomUUID(), tripId, links: [], status: 'active', googleMapsUrl: mapsCheckUrl(idea) }))
     await database.routepoints.bulkAdd(points)
     return points
   })
@@ -155,6 +195,7 @@ export async function appendEmergencyPackage(tripId: string, value: EmergencyPac
 export async function saveRoutepoint(point: Routepoint, isNew: boolean, database = db) {
   const checked = parseIdeaValues([point])[0]!
   const saved = { ...point, ...checked, googleMapsUrl: mapsCheckUrl(checked) }
+  if (isNew) saved.status ??= 'active'
   if (!checked.wikipediaUrl) delete saved.wikipediaUrl
   return mutate(database, point.tripId, isNew ? 'Ziel angelegt' : 'Ziel geändert', [database.trips, database.routepoints], async () => {
     await requireTrip(point.tripId, database)
@@ -165,7 +206,49 @@ export async function saveRoutepoint(point: Routepoint, isNew: boolean, database
       saved.links = existing.links
       await database.routepoints.put(saved)
     }
+
     return saved
+  })
+}
+
+export async function saveRoutepointStatus(point: Routepoint, status: NonNullable<Routepoint['status']>, planOverride?: PearlChainPlan, database = db) {
+  const checked = parseIdeaValues([point])[0]!
+  const saved: Routepoint = { ...point, ...checked, status, googleMapsUrl: mapsCheckUrl(checked) }
+  const planResult = await mutate(database, point.tripId, status === 'parked' ? 'Ziel geparkt' : 'Ziel aktiviert', [database.trips, database.routepoints], async () => {
+    const trip = await requireTrip(point.tripId, database)
+    const current = await database.routepoints.get(point.id)
+    if (!current || current.tripId !== point.tripId) throw new Error('Das Ziel wurde inzwischen gelöscht oder gehört nicht zu dieser Reise.')
+    saved.links = current.links
+    await database.routepoints.put(saved)
+    const currentPlan = planOverride ?? trip.pearlChain
+    if (!currentPlan) return undefined
+    const nextPlan = status === 'parked' && currentPlan.pointIds.includes(point.id)
+      ? { ...currentPlan, pointIds: currentPlan.pointIds.filter((id) => id !== point.id) }
+      : { ...currentPlan }
+    if (nextPlan.pointIds.length) nextPlan.startPointId = nextPlan.pointIds[0]!
+    else { delete nextPlan.startPointId; delete nextPlan.endPointId }
+    if (nextPlan.endPointId && (!nextPlan.pointIds.includes(nextPlan.endPointId) || nextPlan.endPointId === nextPlan.startPointId)) delete nextPlan.endPointId
+    nextPlan.cutAfterPointIds = nextPlan.cutAfterPointIds.filter((id) => nextPlan.pointIds.includes(id))
+    validateEndpoints(nextPlan)
+    const selected = await orderedPoints(point.tripId, nextPlan.pointIds, database)
+    previewDays(expandRoundtrip(selected, !!nextPlan.roundtripToStart), nextPlan.cutAfterPointIds, nextPlan.options, nextPlan.streetRouting)
+    await database.trips.update(point.tripId, { pearlChain: nextPlan })
+    return nextPlan
+  })
+  return { point: saved, plan: planResult }
+}
+
+export async function createEveningFuelStop(tripId: string, stageId: string, input: Pick<Routepoint, 'name' | 'lat' | 'lon'>, database = db) {
+  const idea = parseIdeaValues([{ ...input, category: 'fuel', stayMinutes: 0, description: 'Tankstopp vor der Ziel-Unterkunft.' }])[0]!
+  const point: Routepoint = { ...idea, id: crypto.randomUUID(), tripId, category: 'fuel', links: [], status: 'active', googleMapsUrl: mapsCheckUrl(idea) }
+  return mutate(database, tripId, 'Abend-Tankstopp hinzugefügt', [database.trips, database.routepoints, database.stages], async () => {
+    await requireTrip(tripId, database)
+    const stage = await database.stages.get(stageId)
+    if (!stage || stage.tripId !== tripId) throw new Error('Die Etappe wurde nicht gefunden.')
+    await database.routepoints.add(point)
+    stage.routepointIds = [...stage.routepointIds.filter((id) => id !== point.id), point.id]
+    await database.stages.put(stage)
+    return point
   })
 }
 
@@ -282,7 +365,7 @@ export async function savePearlChain(tripId: string, plan: PearlChainPlan, datab
     await requireTrip(tripId, database)
     validateEndpoints(plan)
     const points = await orderedPoints(tripId, plan.pointIds, database)
-    previewDays(points, plan.cutAfterPointIds, plan.options)
+    previewDays(expandRoundtrip(points, !!plan.roundtripToStart), plan.cutAfterPointIds, plan.options, plan.streetRouting)
     await database.trips.update(tripId, { pearlChain: plan })
   })
 }
@@ -298,7 +381,7 @@ export async function adoptPearlChain(tripId: string, plan: PearlChainPlan, expe
     validateEndpoints(plan)
     const points = await orderedPoints(tripId, plan.pointIds, database)
     if (!points.length) throw new Error('Mindestens ein Ziel für die neuen Etappen auswählen.')
-    const days = previewDays(points, plan.cutAfterPointIds, plan.options)
+    const days = previewDays(expandRoundtrip(points, !!plan.roundtripToStart), plan.cutAfterPointIds, plan.options, plan.streetRouting)
     const stays: Accommodation[] = [points[0]!, ...days.map((day) => day.end)].map((point, index) => ({
       id: crypto.randomUUID(), tripId, name: index ? `Ende Tag ${index} – ${point.name} (Platzhalter)` : `Reisestart – ${point.name} (Platzhalter)`,
       type: 'other', address: `Unterkunft bei ${point.name} noch auswählen.`, lat: point.lat, lon: point.lon,
@@ -309,9 +392,9 @@ export async function adoptPearlChain(tripId: string, plan: PearlChainPlan, expe
       title: `${day.start.name} → ${day.end.name}`, type: 'tour',
       startAccommodationId: stays[index]!.id, endAccommodationId: stays[index + 1]!.id,
       departureTime: plan.options.departureTime, sunsetTime: plan.options.sunsetTime,
-      averageSpeedKmh: plan.options.averageSpeedKmh, estimatedDistanceKm: day.distanceKm,
-      routepointIds: day.points.map((point) => point.id),
-      notes: `Perlenketten-Schätzung: Luftlinie × 1,35, keine berechnete Straßenroute. Wunsch-Puffer vor Sonnenuntergang: ${plan.options.sunsetBufferMinutes} Min. Die Verbindung vom vorherigen Tagesziel zählt zu diesem Tag; dessen Aufenthalt wird nicht erneut gezählt.${day.warnings.length ? ` Achtung: ${day.warnings.join(' ')}` : ''}`,
+      averageSpeedKmh: day.drivingMinutes > 0 ? day.distanceKm / (day.drivingMinutes / 60) : plan.options.averageSpeedKmh, estimatedDistanceKm: day.distanceKm,
+      routepointIds: day.points.map((point) => point.id === `${points[0]!.id}::roundtrip` ? points[0]!.id : point.id),
+      notes: `Perlenketten-Planung: ${day.routedLegs} echte Straßenabschnitte, ${day.estimatedLegs} geschätzte Abschnitte (Luftlinie × 1,35). Wunsch-Puffer vor Sonnenuntergang: ${plan.options.sunsetBufferMinutes} Min. Die Verbindung vom vorherigen Tagesziel zählt zu diesem Tag; dessen Aufenthalt wird nicht erneut gezählt.${day.warnings.length ? ` Achtung: ${day.warnings.join(' ')}` : ''}`,
     }))
     await database.accommodations.bulkAdd(stays)
     await database.stages.bulkDelete(current.map((stage) => stage.id))

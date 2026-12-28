@@ -1,5 +1,5 @@
-import type { Accommodation, ChecklistItem, CountryInfo, Routepoint, Stage, Trip } from '../types/tour'
-import { list, numberValue, object, parseAccommodation, parseChecklistItem, parseCountryInfo, parseRoutepoint, parseStage, parseTrip, timestamp } from '../lib/tourValidation'
+import type { Accommodation, ChecklistItem, CountryInfo, PearlChainPlan, Routepoint, Stage, Trip } from '../types/tour'
+import { list, numberValue, object, parseAccommodation, parseChecklistItem, parseCountryInfo, parseRoutepoint, parseStage, parseTrip, textValue, timestamp } from '../lib/tourValidation'
 import { assertTripPlan } from '../lib/planningIntegrity'
 import { COUNTRY_REFERENCE_SCOPE } from './countries'
 import { db } from './database'
@@ -12,6 +12,45 @@ export interface RoadbookBackup {
   exportedAt: string
   data: { trips: Trip[]; stages: Stage[]; routepoints: Routepoint[]; accommodations: Accommodation[]; countryInfos: CountryInfo[]; checklistItems: ChecklistItem[] }
 }
+
+export interface TripCounts {
+  countryInfos: number
+  stages: number
+  accommodations: number
+  routepoints: number
+  checklistItems: number
+}
+
+export interface RoadbookTripFile {
+  format: 'motoroadbook-trip'
+  formatVersion: 1
+  tripName: string
+  version: number
+  commitMessage?: string
+  parentTripName?: string
+  exportedAt: string
+  counts: TripCounts
+  data: {
+    trip: Trip
+    countryInfos: CountryInfo[]
+    stages: Stage[]
+    accommodations: Accommodation[]
+    routepoints: Routepoint[]
+    checklistItems: ChecklistItem[]
+  }
+}
+
+export interface TripArchiveEntry {
+  fileName: string
+  tripFile: RoadbookTripFile
+}
+
+export interface TripArchiveScan {
+  entries: TripArchiveEntry[]
+  errors: { fileName: string; message: string }[]
+}
+
+export type TripImportMode = 'add' | 'replace'
 
 function rows<T extends { id: string }>(value: unknown, table: string, parse: (value: unknown) => T) {
   const parsed = list(value, table).map((row, index) => {
@@ -45,6 +84,270 @@ export function parseBackupJson(text: string) {
   let value: unknown
   try { value = JSON.parse(text.replace(/^\uFEFF/, '')) } catch { throw new Error('Die Datei enthält kein gültiges JSON.') }
   return validateBackup(value)
+}
+
+function tripCounts(data: RoadbookTripFile['data']): TripCounts {
+  return {
+    countryInfos: data.countryInfos.length,
+    stages: data.stages.length,
+    accommodations: data.accommodations.length,
+    routepoints: data.routepoints.length,
+    checklistItems: data.checklistItems.length,
+  }
+}
+
+function makeTripFile(data: RoadbookTripFile['data'], exportedAt = new Date().toISOString()): RoadbookTripFile {
+  const trip = parseTrip(data.trip)
+  const filtered = {
+    trip,
+    countryInfos: rows(data.countryInfos, 'countryInfos', parseCountryInfo),
+    stages: rows(data.stages, 'stages', parseStage),
+    accommodations: rows(data.accommodations, 'accommodations', parseAccommodation),
+    routepoints: rows(data.routepoints, 'routepoints', parseRoutepoint),
+    checklistItems: rows(data.checklistItems, 'checklistItems', parseChecklistItem),
+  }
+  const values = [filtered.countryInfos, filtered.stages, filtered.accommodations, filtered.routepoints, filtered.checklistItems]
+  if (values.some((items) => items.some((item) => item.tripId !== trip.id))) throw new Error('Ein Datensatz im Einzelreise-Export gehört zu einer anderen Reise.')
+  assertTripPlan(trip, filtered.stages, filtered.routepoints, filtered.accommodations)
+  const file: RoadbookTripFile = {
+    format: 'motoroadbook-trip',
+    formatVersion: 1,
+    tripName: trip.name,
+    version: trip.version ?? 1,
+    exportedAt: timestamp(exportedAt, 'Exportzeit'),
+    counts: tripCounts(filtered),
+    data: filtered,
+  }
+  if (trip.commitMessage !== undefined) file.commitMessage = trip.commitMessage
+  if (trip.parentTripName !== undefined) file.parentTripName = trip.parentTripName
+  return file
+}
+
+export function validateTripFile(value: unknown): RoadbookTripFile {
+  const root = object(value, 'Einzelreise-Datei')
+  if (root.format !== 'motoroadbook-trip') throw new Error('Falsches Format. Erwartet: format = "motoroadbook-trip".')
+  if (root.formatVersion !== 1) throw new Error('Unterstützt wird motoroadbook-trip Version 1.')
+  const data = object(root.data, 'Einzelreise-Daten')
+  const checkedData = {
+    trip: parseTrip(data.trip),
+    countryInfos: rows(data.countryInfos, 'countryInfos', parseCountryInfo),
+    stages: rows(data.stages, 'stages', parseStage),
+    accommodations: rows(data.accommodations, 'accommodations', parseAccommodation),
+    routepoints: rows(data.routepoints, 'routepoints', parseRoutepoint),
+    checklistItems: rows(data.checklistItems, 'checklistItems', parseChecklistItem),
+  }
+  const trip = checkedData.trip
+  if (trip.id === COUNTRY_REFERENCE_SCOPE) throw new Error('Reservierte Länder-Referenz-ID darf keine Reise-ID sein.')
+  for (const table of [checkedData.countryInfos, checkedData.stages, checkedData.accommodations, checkedData.routepoints, checkedData.checklistItems]) {
+    if (table.some((row) => row.tripId !== trip.id)) throw new Error('Ein Einzelreise-Datensatz gehört nicht zur enthaltenen Reise.')
+  }
+  assertTripPlan(trip, checkedData.stages, checkedData.routepoints, checkedData.accommodations)
+  const pointIds = new Set(checkedData.routepoints.map((point) => point.id))
+  for (const [key, route] of Object.entries(trip.pearlChain?.streetRouting?.routes ?? {})) {
+    if (key !== JSON.stringify([route.fromId, route.toId]) || !pointIds.has(route.fromId) || !pointIds.has(route.toId)) throw new Error('Straßenrouten-Cache verweist auf ungültige Ziele.')
+  }
+  for (const key of Object.keys(trip.pearlChain?.streetRouting?.legOverrides ?? {})) {
+    let ids: unknown
+    try { ids = JSON.parse(key) } catch { throw new Error('Abschnittsprofil hat einen ungültigen Schlüssel.') }
+    if (!Array.isArray(ids) || ids.length !== 2 || ids.some((id) => typeof id !== 'string' || !pointIds.has(id))) throw new Error('Abschnittsprofil verweist auf ungültige Ziele.')
+  }
+  const exportedAt = timestamp(root.exportedAt, 'Exportzeit')
+  const version = numberValue(root.version, 'Exportversion', 1)
+  if (!Number.isSafeInteger(version)) throw new Error('Exportversion muss eine positive ganze Zahl sein.')
+  const counts = object(root.counts, 'Datensatzanzahlen')
+  const checkedCounts: TripCounts = {
+    countryInfos: numberValue(counts.countryInfos, 'Länderinfos', 0),
+    stages: numberValue(counts.stages, 'Etappen', 0),
+    accommodations: numberValue(counts.accommodations, 'Unterkünfte', 0),
+    routepoints: numberValue(counts.routepoints, 'Ziele', 0),
+    checklistItems: numberValue(counts.checklistItems, 'Checklistenpunkte', 0),
+  }
+  if (JSON.stringify(checkedCounts) !== JSON.stringify(tripCounts(checkedData))) throw new Error('Die angegebenen Datensatzanzahlen stimmen nicht mit der Einzelreise-Datei überein.')
+  if (root.tripName !== trip.name || version !== (trip.version ?? 1)) throw new Error('Kopfzeile und Reise-Metadaten stimmen nicht überein.')
+  if (root.commitMessage !== undefined && root.commitMessage !== trip.commitMessage) throw new Error('Versionsnotiz in Kopfzeile und Reise-Metadaten stimmt nicht überein.')
+  if (root.parentTripName !== undefined && root.parentTripName !== trip.parentTripName) throw new Error('Vorgängerreise in Kopfzeile und Reise-Metadaten stimmt nicht überein.')
+  const result: RoadbookTripFile = {
+    format: 'motoroadbook-trip',
+    formatVersion: 1,
+    tripName: textValue(root.tripName, 'Reisename', true),
+    version,
+    exportedAt,
+    counts: checkedCounts,
+    data: checkedData,
+  }
+  if (root.commitMessage !== undefined) result.commitMessage = textValue(root.commitMessage, 'Versionsnotiz')
+  if (root.parentTripName !== undefined) result.parentTripName = textValue(root.parentTripName, 'Vorgänger-Reisename', true)
+  return result
+}
+
+export function parseTripFileJson(text: string) {
+  let value: unknown
+  try { value = JSON.parse(text.replace(/^\uFEFF/, '')) } catch { throw new Error('Die Datei enthält kein gültiges JSON.') }
+  return validateTripFile(value)
+}
+
+export async function createTripFile(tripId: string, commitMessage: string, incrementVersion = false, database = db): Promise<RoadbookTripFile> {
+  const message = textValue(commitMessage.trim(), 'Versionsnotiz', true)
+  await flushAllAutoSaves()
+  return database.transaction('rw', database.tables, async () => {
+    const current = await database.trips.get(tripId)
+    if (!current) throw new Error('Die Reise wurde nicht gefunden.')
+    const version = current.version ?? 1
+    if (incrementVersion && version >= Number.MAX_SAFE_INTEGER) throw new Error('Die Reiseversion kann nicht weiter erhöht werden.')
+    const updated: Trip = { ...current, version: version + (incrementVersion ? 1 : 0), commitMessage: message }
+    await database.trips.put(updated)
+    const data = {
+      trip: updated,
+      countryInfos: await database.countryInfos.where('tripId').equals(tripId).toArray(),
+      stages: await database.stages.where('tripId').equals(tripId).toArray(),
+      accommodations: await database.accommodations.where('tripId').equals(tripId).toArray(),
+      routepoints: await database.routepoints.where('tripId').equals(tripId).toArray(),
+      checklistItems: await database.checklistItems.where('tripId').equals(tripId).toArray(),
+    }
+    return makeTripFile(data)
+  })
+}
+
+export async function readTripFile(tripId: string, database = db): Promise<RoadbookTripFile> {
+  await flushAllAutoSaves()
+  return database.transaction('r', database.tables, async () => {
+    const trip = await database.trips.get(tripId)
+    if (!trip) throw new Error('Die Reise wurde nicht gefunden.')
+    return makeTripFile({
+      trip,
+      countryInfos: await database.countryInfos.where('tripId').equals(tripId).toArray(),
+      stages: await database.stages.where('tripId').equals(tripId).toArray(),
+      accommodations: await database.accommodations.where('tripId').equals(tripId).toArray(),
+      routepoints: await database.routepoints.where('tripId').equals(tripId).toArray(),
+      checklistItems: await database.checklistItems.where('tripId').equals(tripId).toArray(),
+    })
+  })
+}
+
+export function remapTripFileIds(input: RoadbookTripFile, newTripId = crypto.randomUUID()): RoadbookTripFile {
+  const file = validateTripFile(input)
+  const idMap = new Map<string, string>([[file.data.trip.id, newTripId]])
+  for (const row of [...file.data.countryInfos, ...file.data.stages, ...file.data.accommodations, ...file.data.routepoints, ...file.data.checklistItems]) {
+    idMap.set(row.id, crypto.randomUUID())
+  }
+  const id = (value: string | undefined) => value === undefined ? undefined : idMap.get(value) ?? value
+  const pointIds = (values: string[]) => values.map((value) => idMap.get(value) ?? value)
+  const trip: Trip = { ...file.data.trip, id: newTripId }
+  if (trip.journalEntries) trip.journalEntries = trip.journalEntries.map((entry) => ({ ...entry, id: crypto.randomUUID() }))
+  if (trip.pearlChain) {
+    const chain: PearlChainPlan = {
+      ...trip.pearlChain,
+      pointIds: pointIds(trip.pearlChain.pointIds),
+      cutAfterPointIds: pointIds(trip.pearlChain.cutAfterPointIds),
+    }
+    const startPointId = id(trip.pearlChain.startPointId), endPointId = id(trip.pearlChain.endPointId)
+    if (startPointId !== undefined) chain.startPointId = startPointId
+    if (endPointId !== undefined) chain.endPointId = endPointId
+    if (trip.pearlChain.streetRouting) {
+      const routing = trip.pearlChain.streetRouting
+      const legOverrides: typeof routing.legOverrides = {}
+      for (const [key, value] of Object.entries(routing.legOverrides)) {
+        const [fromId, toId] = JSON.parse(key) as [string, string]
+        legOverrides[JSON.stringify([id(fromId), id(toId)])] = value
+      }
+      const routes: typeof routing.routes = {}
+      for (const route of Object.values(routing.routes)) {
+        const fromId = id(route.fromId)!, toId = id(route.toId)!
+        routes[JSON.stringify([fromId, toId])] = { ...route, fromId, toId }
+      }
+      chain.streetRouting = { ...routing, legOverrides, routes }
+    }
+    trip.pearlChain = chain
+  }
+  trip.parentTripName ??= file.data.trip.name
+  trip.parentVersion ??= file.data.trip.version ?? file.version
+  trip.branchedAt = new Date().toISOString()
+  const data: RoadbookTripFile['data'] = {
+    trip,
+    countryInfos: file.data.countryInfos.map((row) => ({ ...row, id: id(row.id)!, tripId: newTripId })),
+    accommodations: file.data.accommodations.map((row) => ({ ...row, id: id(row.id)!, tripId: newTripId })),
+    routepoints: file.data.routepoints.map((row) => ({ ...row, id: id(row.id)!, tripId: newTripId })),
+    checklistItems: file.data.checklistItems.map((row) => ({ ...row, id: id(row.id)!, tripId: newTripId })),
+    stages: file.data.stages.map((row) => {
+      const stage: Stage = {
+        ...row,
+        id: id(row.id)!,
+        tripId: newTripId,
+        routepointIds: pointIds(row.routepointIds),
+      }
+      const startAccommodationId = id(row.startAccommodationId), endAccommodationId = id(row.endAccommodationId)
+      if (startAccommodationId !== undefined) stage.startAccommodationId = startAccommodationId
+      else delete stage.startAccommodationId
+      if (endAccommodationId !== undefined) stage.endAccommodationId = endAccommodationId
+      else delete stage.endAccommodationId
+      if (row.polarstepsDraft) stage.polarstepsDraft = { ...row.polarstepsDraft, selectedPointIds: pointIds(row.polarstepsDraft.selectedPointIds) }
+      return stage
+    }),
+  }
+  const remapped = makeTripFile(data, file.exportedAt)
+  if (remapped.data.trip.commitMessage !== undefined) remapped.commitMessage = remapped.data.trip.commitMessage
+  if (remapped.data.trip.parentTripName !== undefined) remapped.parentTripName = remapped.data.trip.parentTripName
+  return remapped
+}
+
+export async function importTripFile(value: unknown, mode: TripImportMode, confirmed = false, database = db): Promise<Trip> {
+  const file = validateTripFile(value)
+  if (mode === 'replace' && !confirmed) throw new Error('Das Ersetzen der gleichnamigen Reise muss ausdrücklich bestätigt werden.')
+  const importFile = mode === 'add' ? remapTripFileIds(file) : file
+  const tripId = importFile.data.trip.id
+  const insert = async () => {
+    const existing = await database.trips.get(tripId)
+    if (mode === 'add' && existing) throw new Error('Die neue Reise-ID ist bereits vorhanden. Import bitte erneut starten.')
+    if (mode === 'replace' && !existing) throw new Error('Keine bestehende Reise mit dieser ID gefunden; als neue Variante importieren.')
+    if (existing) {
+      for (const table of [database.stages, database.routepoints, database.accommodations, database.countryInfos, database.checklistItems]) {
+        await table.where('tripId').equals(tripId).delete()
+      }
+      await database.trips.delete(tripId)
+    }
+    await database.trips.add(importFile.data.trip)
+    await database.countryInfos.bulkAdd(importFile.data.countryInfos)
+    await database.accommodations.bulkAdd(importFile.data.accommodations)
+    await database.routepoints.bulkAdd(importFile.data.routepoints)
+    await database.stages.bulkAdd(importFile.data.stages)
+    await database.checklistItems.bulkAdd(importFile.data.checklistItems)
+  }
+  await flushAllAutoSaves()
+  await database.transaction('rw', database.tables, insert)
+  if (mode === 'replace') getUndoHistory(database).clear()
+  return importFile.data.trip
+}
+
+export function parseTripArchive(files: readonly { name: string; text: string }[]): TripArchiveScan {
+  const entries: TripArchiveEntry[] = []
+  const errors: TripArchiveScan['errors'] = []
+  for (const file of files) {
+    try {
+      if (!/\.json$/i.test(file.name)) throw new Error('Datei ist keine .json-Datei.')
+      let raw: unknown
+      try { raw = JSON.parse(file.text.replace(/^\uFEFF/, '')) } catch { throw new Error('Kein gültiges JSON.') }
+      const root = object(raw, 'Archivdatei')
+      if (root.format === 'motoroadbook-trip') {
+        entries.push({ fileName: file.name, tripFile: validateTripFile(root) })
+      } else if (root.format === 'motoroadbook') {
+        const backup = validateBackup(root)
+        for (const trip of backup.data.trips) {
+          const tripData: RoadbookTripFile['data'] = {
+            trip,
+            countryInfos: backup.data.countryInfos.filter((row) => row.tripId === trip.id),
+            stages: backup.data.stages.filter((row) => row.tripId === trip.id),
+            accommodations: backup.data.accommodations.filter((row) => row.tripId === trip.id),
+            routepoints: backup.data.routepoints.filter((row) => row.tripId === trip.id),
+            checklistItems: backup.data.checklistItems.filter((row) => row.tripId === trip.id),
+          }
+          entries.push({ fileName: file.name, tripFile: makeTripFile(tripData, backup.exportedAt) })
+        }
+      } else throw new Error('Unbekanntes MotoRoadbook-Format.')
+    } catch (error) {
+      errors.push({ fileName: file.name, message: error instanceof Error ? error.message : String(error) })
+    }
+  }
+  return { entries, errors }
 }
 
 export async function restoreBackup(value: unknown, confirmed: boolean, database = db) {

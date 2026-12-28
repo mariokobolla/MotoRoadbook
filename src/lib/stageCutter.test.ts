@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { addCalendarDays, automaticCuts, previewDays } from './stageCutter'
+import { addCalendarDays, automaticCuts, expandRoundtrip, previewDays, reversePearlChain } from './stageCutter'
 import { estimatedRoadKm } from './geo'
+import { createDefaultStreetRouting, streetLegKey } from './streetRouting'
 import type { Routepoint, StageCuttingOptions } from '../types/tour'
 
 const point = (id: string, lon: number, stayMinutes = 0): Routepoint => ({ id, tripId: 'trip', name: id, category: 'other', lat: 0, lon, stayMinutes, description: '', links: [] })
@@ -26,6 +27,22 @@ describe('day cutter', () => {
     const days = previewDays(points, ['a'], options)
     expect(days.map((day) => day.distanceKm)).toEqual([0, legKm * 2])
     expect(days.map((day) => day.stopMinutes)).toEqual([10, 50])
+  })
+  it('uses cached road distance and profile speed alongside estimated legs', () => {
+    const routing = createDefaultStreetRouting()
+    routing.defaultProfile = 'transit_fast'
+    const estimated = estimatedRoadKm(points[1]!, points[2]!)
+    routing.routes[streetLegKey('a', 'b')] = {
+      fromId: 'a', toId: 'b', from: { lat: points[0]!.lat, lon: points[0]!.lon }, to: { lat: points[1]!.lat, lon: points[1]!.lon },
+      profile: 'transit_fast', avoid: routing.defaultAvoid, distanceKm: 100,
+      geometry: [{ lat: 0, lon: 0 }, { lat: 0, lon: 0.1 }], engine: 'brouter', calculatedAt: '2026-01-01T00:00:00.000Z',
+    }
+    const day = previewDays(points, [], options, routing)[0]!
+    expect(day.distanceKm).toBeCloseTo(100 + estimated, 8)
+    expect(day.drivingMinutes).toBeCloseTo(100 / 90 * 60 + estimated / options.averageSpeedKmh * 60, 8)
+    expect(day.routedLegs).toBe(1)
+    expect(day.estimatedLegs).toBe(1)
+    expect(automaticCuts(points, { ...options, maxKm: 100 }, routing)).toEqual(['b'])
   })
   it('uses stays for daylight cuts, honors exact requested buffer and always warns below 30 minutes', () => {
     const pauses = [point('a', 0, 30), point('b', 0, 30), point('c', 0, 30)]
@@ -66,5 +83,13 @@ describe('day cutter', () => {
     expect(addCalendarDays('2026-12-31', 1)).toBe('2027-01-01')
     expect(() => addCalendarDays('2026-02-30', 1)).toThrow(/ungültig/)
     expect(() => addCalendarDays('9999-12-31', 1)).toThrow(/Kalenderbereich/)
+  })
+  it('adds a unique return leg to the start and reverses the chain while retaining a roundtrip start', () => {
+    const roundtrip = expandRoundtrip(points, true)
+    expect(roundtrip.map(({ id }) => id)).toEqual(['a', 'b', 'c', 'a::roundtrip'])
+    const plan = { pointIds: ['a', 'b', 'c'], cutAfterPointIds: ['b'], roundtripToStart: true, options }
+    expect(reversePearlChain(plan)).toMatchObject({ pointIds: ['a', 'c', 'b'], startPointId: 'a', cutAfterPointIds: [] })
+    expect(reversePearlChain({ ...plan, roundtripToStart: false })).toMatchObject({ pointIds: ['c', 'b', 'a'], startPointId: 'c', cutAfterPointIds: [] })
+    expect(previewDays(roundtrip, [], options).at(-1)?.end.name).toBe('a · Rückkehr')
   })
 })

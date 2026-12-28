@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { createBackup, MotoRoadbookDatabase } from './database'
-import { parseBackupJson, restoreBackup, validateBackup } from './backup'
+import { createTripFile, importTripFile, parseBackupJson, parseTripArchive, parseTripFileJson, restoreBackup, validateBackup } from './backup'
 import { parseGpxRouteOrTrack } from '../lib/routeExport'
 import { saveAccommodation, setStageGpx } from './transfers'
-import { loadStandardChecklist, saveStage, setChecklistChecked } from './planning'
+import { loadStandardChecklist, saveStage, saveTrip, setChecklistChecked } from './planning'
 import { getUndoHistory } from './undo'
 import { drivingMinutes } from '../lib/format'
+import { streetLegKey } from '../lib/streetRouting'
+import { seedTrip } from './seed'
 
 const databases: MotoRoadbookDatabase[] = []
 async function openDatabase() {
@@ -15,6 +17,39 @@ async function openDatabase() {
   return database
 }
 afterEach(async () => { await Promise.all(databases.splice(0).map((database) => database.delete())) })
+
+async function prepareVersionedTrip(database: MotoRoadbookDatabase) {
+  const [trip] = await database.trips.toArray()
+  const points = await database.routepoints.where('tripId').equals(trip!.id).toArray()
+  const stage = (await database.stages.where('tripId').equals(trip!.id).first())!
+  const key = streetLegKey(points[0]!.id, points[1]!.id)
+  await loadStandardChecklist(trip!.id, database)
+  const routing = {
+    defaultProfile: 'moto_smooth' as const,
+    defaultAvoid: { avoidMotorways: true, avoidToll: false, avoidFerries: false, avoidUnpaved: true, avoidTownsAndSignals: true },
+    legOverrides: { [key]: { profile: 'moto_curvy' as const } },
+    routes: {
+      [key]: {
+        fromId: points[0]!.id, toId: points[1]!.id,
+        from: { lat: points[0]!.lat, lon: points[0]!.lon }, to: { lat: points[1]!.lat, lon: points[1]!.lon },
+        profile: 'moto_curvy' as const,
+        avoid: { avoidMotorways: true, avoidToll: false, avoidFerries: false, avoidUnpaved: true, avoidTownsAndSignals: true },
+        distanceKm: 25, geometry: [{ lat: points[0]!.lat, lon: points[0]!.lon }, { lat: points[1]!.lat, lon: points[1]!.lon }],
+        engine: 'brouter' as const, calculatedAt: '2026-01-01T00:00:00.000Z',
+      },
+    },
+  }
+  await database.trips.update(trip!.id, {
+    version: 2, commitMessage: 'Basisreise', journalEntries: [{ id: 'journal-entry', date: trip!.startDate, text: 'Notiz', source: 'manual' }],
+    pearlChain: {
+      pointIds: points.slice(0, 2).map((point) => point.id), startPointId: points[0]!.id,
+      cutAfterPointIds: [], options: { mode: 'distance', maxKm: 200, maxDrivingMinutes: 240, averageSpeedKmh: 45, departureTime: '09:00', sunsetTime: '18:30', sunsetBufferMinutes: 0 },
+      streetRouting: routing,
+    },
+  })
+  await database.stages.update(stage.id, { polarstepsDraft: { selectedPointIds: stage.routepointIds.slice(0, 1), anecdotes: 'Fähranleger', tone: 'adventure', generatedText: 'Notiz' } })
+  return { trip: (await database.trips.get(trip!.id))!, points, stage }
+}
 
 describe('validated backup replacement', () => {
   it('round-trips V4 including checklists, card notes, bookings, drafts and tracks; replaces extras instead of merging', async () => {
@@ -82,6 +117,82 @@ describe('validated backup replacement', () => {
     expect(() => validateBackup({ ...full, data: { ...full.data, checklistItems: [{ ...item, tripId: 'missing' }] } })).toThrow(/Reisezuordnung/)
     await restoreBackup({ ...backup, schemaVersion: 3, data: legacyData }, true, database)
     expect(await database.checklistItems.count()).toBe(0)
+  })
+})
+
+describe('single trip version files and archive index', () => {
+  it('exports one validated trip with version metadata and all child table counts', async () => {
+    const database = await openDatabase()
+    const prepared = await prepareVersionedTrip(database)
+    const file = await createTripFile(prepared.trip.id, 'Mehr Durmitor', true, database)
+    expect(file.format).toBe('motoroadbook-trip')
+    expect(file.formatVersion).toBe(1)
+    expect(file.tripName).toBe(prepared.trip.name)
+    expect(file.version).toBe(3)
+    expect(file.commitMessage).toBe('Mehr Durmitor')
+    expect(file.counts).toEqual({
+      countryInfos: file.data.countryInfos.length,
+      stages: file.data.stages.length,
+      accommodations: file.data.accommodations.length,
+      routepoints: file.data.routepoints.length,
+      checklistItems: file.data.checklistItems.length,
+    })
+    expect(file.data.trip.id).toBe(prepared.trip.id)
+    expect(parseTripFileJson(JSON.stringify(file))).toEqual(file)
+    expect((await database.trips.get(prepared.trip.id))?.version).toBe(3)
+  })
+
+  it('imports additively with every relationship remapped and leaves all existing trips and their rows unchanged', async () => {
+    const database = await openDatabase()
+    const prepared = await prepareVersionedTrip(database)
+    const other = await saveTrip({ ...seedTrip, id: 'foreign-trip', name: 'Fremde Reise', countryCodes: ['CH'] }, true, database)
+    const sourceFile = await createTripFile(prepared.trip.id, 'Abzweig', false, database)
+    const before = await createBackup(database)
+    const imported = await importTripFile(sourceFile, 'add', false, database)
+    expect(imported.id).not.toBe(sourceFile.data.trip.id)
+    expect(imported).toMatchObject({ version: 2, parentTripName: sourceFile.tripName, parentVersion: 2, commitMessage: 'Abzweig' })
+    expect(imported.journalEntries?.[0]?.id).not.toBe('journal-entry')
+
+    const addedPoints = await database.routepoints.where('tripId').equals(imported.id).toArray()
+    const addedStages = await database.stages.where('tripId').equals(imported.id).toArray()
+    const addedStays = await database.accommodations.where('tripId').equals(imported.id).toArray()
+    const originalPointIds = new Set(sourceFile.data.routepoints.map((point) => point.id))
+    expect(addedPoints).toHaveLength(sourceFile.counts.routepoints)
+    expect(addedPoints.every((point) => !originalPointIds.has(point.id))).toBe(true)
+    expect(addedStages.every((stage) => stage.routepointIds.every((id) => addedPoints.some((point) => point.id === id)))).toBe(true)
+    expect(addedStages.every((stage) => !sourceFile.data.stages.some((source) => source.id === stage.id))).toBe(true)
+    expect(addedStages.every((stage) => [stage.startAccommodationId, stage.endAccommodationId].every((id) => id === undefined || addedStays.some((stay) => stay.id === id)))).toBe(true)
+    const sourceStoryStage = sourceFile.data.stages.find((stage) => stage.polarstepsDraft)
+    const importedStoryStage = addedStages.find((stage) => stage.title === sourceStoryStage?.title)
+    expect(importedStoryStage?.polarstepsDraft?.selectedPointIds).toHaveLength(sourceStoryStage?.polarstepsDraft?.selectedPointIds.length)
+    expect(importedStoryStage?.polarstepsDraft?.selectedPointIds.every((id) => addedPoints.some((point) => point.id === id))).toBe(true)
+    const chain = imported.pearlChain!
+    const route = Object.values(chain.streetRouting!.routes)[0]!
+    expect(chain.pointIds.every((id) => addedPoints.some((point) => point.id === id))).toBe(true)
+    expect(chain.streetRouting!.legOverrides[streetLegKey(route.fromId, route.toId)]).toEqual({ profile: 'moto_curvy' })
+    expect(chain.streetRouting!.routes[streetLegKey(route.fromId, route.toId)]?.fromId).toBe(route.fromId)
+    expect(await database.trips.get(other.id)).toEqual(other)
+    for (const tableName of ['trips', 'countryInfos', 'stages', 'accommodations', 'routepoints', 'checklistItems'] as const) {
+      for (const row of before.data[tableName]) expect(await database.table(tableName).get(row.id)).toEqual(row)
+    }
+  })
+
+  it('indexes single-trip files and full backups while reporting malformed and unsupported files', async () => {
+    const database = await openDatabase()
+    const prepared = await prepareVersionedTrip(database)
+    const tripFile = await createTripFile(prepared.trip.id, 'Archivstand', false, database)
+    const backup = await createBackup(database)
+    const scan = parseTripArchive([
+      { name: 'tour.json', text: JSON.stringify(tripFile) },
+      { name: 'vollbackup.json', text: JSON.stringify(backup) },
+      { name: 'defekt.json', text: '{kaputt' },
+      { name: 'unbekannt.json', text: JSON.stringify({ format: 'other' }) },
+      { name: 'notiz.txt', text: 'Kein JSON' },
+    ])
+    expect(scan.entries).toHaveLength(2)
+    expect(scan.entries.map((entry) => entry.tripFile.tripName)).toEqual([prepared.trip.name, prepared.trip.name])
+    expect(scan.errors).toHaveLength(3)
+    expect(scan.errors.map((error) => error.fileName)).toEqual(['defekt.json', 'unbekannt.json', 'notiz.txt'])
   })
 })
 

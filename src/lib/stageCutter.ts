@@ -1,5 +1,7 @@
-import type { Routepoint, StageCuttingOptions } from '../types/tour'
+import type { PearlChainPlan, Routepoint, StageCuttingOptions } from '../types/tour'
 import { assertUniquePoints, estimatedRoadKm } from './geo'
+import { getCurrentStreetRoute, STREET_ROUTING_PROFILES } from './streetRouting'
+import type { PearlChainStreetRouting } from '../types/tour'
 import { timeMinutes } from './sunset'
 
 export interface DaySlice {
@@ -9,10 +11,31 @@ export interface DaySlice {
   end: Routepoint
   distanceKm: number
   drivingMinutes: number
+  routedLegs: number
+  estimatedLegs: number
   stopMinutes: number
   arrivalMinutes: number
   daylightBufferMinutes: number
   warnings: string[]
+}
+
+export function expandRoundtrip(points: Routepoint[], enabled: boolean) {
+  if (!enabled || !points.length) return points
+  const start = points[0]!
+  return [...points, { ...start, id: `${start.id}::roundtrip`, name: `${start.name} · Rückkehr` }]
+}
+
+export function reversePearlChain(plan: PearlChainPlan): PearlChainPlan {
+  const pointIds = plan.roundtripToStart && plan.pointIds.length > 1
+    ? [plan.pointIds[0]!, ...plan.pointIds.slice(1).reverse()]
+    : [...plan.pointIds].reverse()
+  const next: PearlChainPlan = { ...plan, pointIds, cutAfterPointIds: [] }
+  if (pointIds.length) next.startPointId = pointIds[0]!
+  else delete next.startPointId
+  if (plan.roundtripToStart) delete next.endPointId
+  else if (plan.startPointId && plan.startPointId !== pointIds[0]) next.endPointId = plan.startPointId
+  else delete next.endPointId
+  return next
 }
 
 export function validateCuttingOptions(options: StageCuttingOptions) {
@@ -34,14 +57,29 @@ function validatePoints(points: Routepoint[]) {
   if (new Set(points.map((point) => point.tripId)).size > 1) throw new Error('Alle Ziele müssen zur selben Reise gehören.')
 }
 
-function summarize(points: Routepoint[], from: number, to: number, dayNumber: number, options: StageCuttingOptions): DaySlice {
+function summarize(points: Routepoint[], from: number, to: number, dayNumber: number, options: StageCuttingOptions, routing?: PearlChainStreetRouting): DaySlice {
   const visits = points.slice(from, to)
   const start = points[Math.max(0, from - 1)]!
   const end = visits[visits.length - 1]!
   let distanceKm = 0
+  let drivingMinutes = 0
+  let routedLegs = 0
+  let estimatedLegs = 0
   // The connecting leg belongs to the next day; the previous endpoint's stay does not.
-  for (let index = Math.max(1, from); index < to; index++) distanceKm += estimatedRoadKm(points[index - 1]!, points[index]!)
-  const drivingMinutes = distanceKm / options.averageSpeedKmh * 60
+  for (let index = Math.max(1, from); index < to; index++) {
+    const previous = points[index - 1]!, current = points[index]!
+    const route = getCurrentStreetRoute(routing, previous, current)
+    if (route) {
+      distanceKm += route.distanceKm
+      drivingMinutes += route.distanceKm / STREET_ROUTING_PROFILES[route.profile].speedKmh * 60
+      routedLegs++
+    } else {
+      const estimate = estimatedRoadKm(previous, current)
+      distanceKm += estimate
+      drivingMinutes += estimate / options.averageSpeedKmh * 60
+      estimatedLegs++
+    }
+  }
   const stopMinutes = visits.reduce((sum, point) => sum + point.stayMinutes, 0)
   const arrivalMinutes = timeMinutes(options.departureTime)! + Math.ceil(drivingMinutes + stopMinutes)
   const daylightBufferMinutes = timeMinutes(options.sunsetTime)! - arrivalMinutes
@@ -50,10 +88,10 @@ function summarize(points: Routepoint[], from: number, to: number, dayNumber: nu
   if (options.mode === 'drivingTime' && drivingMinutes > options.maxDrivingMinutes) warnings.push('Fahrzeit-Richtwert überschritten.')
   if (daylightBufferMinutes < options.sunsetBufferMinutes) warnings.push('Gewünschter Puffer vor Sonnenuntergang unterschritten.')
   if (daylightBufferMinutes < 30) warnings.push(daylightBufferMinutes <= 0 ? 'Ankunft bei oder nach Sonnenuntergang!' : 'Weniger als 30 Minuten Tageslicht-Puffer!')
-  return { dayNumber, points: visits, start, end, distanceKm, drivingMinutes, stopMinutes, arrivalMinutes, daylightBufferMinutes, warnings }
+  return { dayNumber, points: visits, start, end, distanceKm, drivingMinutes, routedLegs, estimatedLegs, stopMinutes, arrivalMinutes, daylightBufferMinutes, warnings }
 }
 
-export function previewDays(points: Routepoint[], cutAfterPointIds: string[], options: StageCuttingOptions) {
+export function previewDays(points: Routepoint[], cutAfterPointIds: string[], options: StageCuttingOptions, routing?: PearlChainStreetRouting) {
   validateCuttingOptions(options)
   validatePoints(points)
   const allowedCuts = new Set(points.slice(0, -1).map((point) => point.id))
@@ -65,20 +103,20 @@ export function previewDays(points: Routepoint[], cutAfterPointIds: string[], op
   let from = 0
   points.forEach((point, index) => {
     if (cuts.has(point.id) || index === points.length - 1) {
-      result.push(summarize(points, from, index + 1, result.length + 1, options))
+      result.push(summarize(points, from, index + 1, result.length + 1, options, routing))
       from = index + 1
     }
   })
   return result
 }
 
-export function automaticCuts(points: Routepoint[], options: StageCuttingOptions) {
+export function automaticCuts(points: Routepoint[], options: StageCuttingOptions, routing?: PearlChainStreetRouting) {
   validateCuttingOptions(options)
   validatePoints(points)
   const cuts: string[] = []
   let from = 0
   for (let index = 1; index < points.length; index++) {
-    const candidate = summarize(points, from, index + 1, 1, options)
+    const candidate = summarize(points, from, index + 1, 1, options, routing)
     const overLimit = options.mode === 'distance' ? candidate.distanceKm > options.maxKm : candidate.drivingMinutes > options.maxDrivingMinutes
     if (overLimit || candidate.daylightBufferMinutes < options.sunsetBufferMinutes) {
       cuts.push(points[index - 1]!.id)

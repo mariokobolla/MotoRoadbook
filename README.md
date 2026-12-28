@@ -113,10 +113,37 @@ Die Vendor-Bibliotheken Leaflet, Dexie, Lucide und fast-xml-parser liegen in
 getrennten Build-Chunks, die ebenfalls vollständig vorgehalten werden.
 
 **Offline-Grenze:** Es gibt keine Offline-Kartenkacheln, Navigation
-oder heruntergeladenen Webseiten. Marker, Verbindungslinie und Zielreihenfolge
-werden weiterhin aus lokalen Daten gezeichnet. Google Maps, Wikipedia, Kurviger,
+oder heruntergeladenen Webseiten. Marker, Zielreihenfolge und bereits lokal
+gespeicherte Straßenrouten bleiben offline lesbar; nicht berechnete Abschnitte
+werden als Luftlinie × 1,35 geschätzt. Google Maps, Wikipedia, Kurviger,
 Buchungsseiten und das Auswärtige Amt öffnen extern und benötigen Internet.
 Die eigenen Beschreibungen, Links und GPS-Koordinaten bleiben lokal lesbar.
+
+### Straßenrouting der Perlenkette (7A-2)
+
+**Echte Straßenroute berechnen** startet nur nach ausdrücklichem Klick eine
+abschnittsweise Online-Abfrage bei BRouter. Für Motorradplanung stehen
+„Motorrad flüssig“, „Gebirge / Nebenstraßen“, „Transit / Anreise“ und „Enduro“
+mit passenden Richtgeschwindigkeiten sowie Vermeiden-Schaltern für Autobahn,
+Maut, Fähren, unbefestigte Wege und Orts-/Ampelbereiche bereit. Einzelne
+Abschnitte können ein abweichendes Profil erhalten. Die Orts-/Ampel-Strafe
+wird mit einem übertragenen BRouter-Remote-Profil angefragt. Antwortet BRouter
+mit einem Profilfehler, wird ein passendes eingebautes `car-eco`- oder
+`trekking`-Profil versucht. Bei Zeitüberschreitung oder Serverfehlern übernimmt
+OSRM (`router.project-osrm.org`); diese Ersatzroute hat keine BRouter-
+Ortsvermeidung. Die App zeigt die verwendete Quelle an.
+
+Der Abruf überträgt für die jeweilige Verbindung Start- und Zielkoordinaten an
+BRouter und gegebenenfalls OSRM. Ergebnisse, Geometrien und Profileinstellungen
+werden lokal in `Trip.pearlChain` gespeichert (Dexie V4, keine Migration).
+Geänderte Koordinaten, Profile oder Optionen machen den betreffenden Cache
+ungültig; „Berechnung abbrechen“ beendet die laufende Abschnittsfolge. Karten
+und Etappenschnitt verwenden echte Straßenkilometer, wo ein gültiger Cache
+vorliegt, und kennzeichnen die übrigen Abschnitte als Schätzung. Die Zeitwerte
+sind Planungsrichtwerte: Verkehr, Pausen unterwegs, Grenzen, Baustellen und
+Fahrstil werden nicht vorhergesagt. Vor der Fahrt Strecke und Abzweigungen
+prüfen; finales Kurven-Tuning weiterhin über
+[kurviger.de](https://kurviger.de/).
 
 ## Etappen-Wetter und Notfall-Koffer (4B)
 
@@ -656,6 +683,24 @@ werden leere Checklisten importiert: Auch lokale Checklisten werden durch
 den bestätigten Vollersatz entfernt. Vorher sichern.
 API-Keys und Browser-Einstellungen aus localStorage sind nicht Teil des
 Backups und bleiben unverändert.
+
+### Einzelreisen und Varianten (7C)
+
+**Einzelreise exportieren** schreibt genau eine Reise mit zugehörigen Etappen,
+Zielen, Unterkünften, Länderinfos und Checkliste als `motoroadbook-trip`
+Version 1. Die kurze Versionsnotiz wird als Commit-Message gespeichert; die
+Versionsnummer kann beim Export erhöht werden. **Variante abzweigen** erstellt
+in Dexie eine vollständige Kopie mit neuen IDs und merkt Vorgänger, Version und
+Zeitpunkt. Der bestehende Reisebestand bleibt erhalten.
+
+Beim Archivscan können mehrere JSON-Dateien oder ein unterstützter Desktop-
+Ordner gewählt werden. Gelesen wird nur im Browser-RAM. Eine einzelne Variante
+lässt sich additiv mit neu gemappten IDs importieren oder – nach Bestätigung –
+nur dann ersetzen, wenn ihre Original-ID lokal vorhanden ist. Vollbackups
+ersetzen weiterhin den gesamten Datenbestand. Die empfohlene OneDrive-
+Ordnerstruktur in der App trennt Vollbackups, Varianten und Begleitmaterial.
+Varianten sind vollständige Kopien, kein automatisches Zusammenführen oder
+Konfliktauflösen zwischen parallelen Bearbeitungen.
 
 ## Unterkünfte, Kurviger, Garmin und KML
 

@@ -22,6 +22,11 @@ export interface Trip {
   endDate: LocalDate
   notes: string
   countryCodes: string[]
+  version?: number
+  commitMessage?: string
+  parentTripName?: string
+  parentVersion?: number
+  branchedAt?: string
   pearlChain?: PearlChainPlan
   travelerProfile?: TravelerProfile
   emergencyNotes?: string
@@ -45,8 +50,39 @@ export interface PearlChainPlan {
   pointIds: Id[]
   startPointId?: Id
   endPointId?: Id
+  roundtripToStart?: boolean
   cutAfterPointIds: Id[]
   options: StageCuttingOptions
+  streetRouting?: PearlChainStreetRouting
+}
+
+export type StreetRoutingProfileId = 'moto_smooth' | 'moto_curvy' | 'transit_fast' | 'enduro_gravel'
+export type StreetRoutingAvoidOptions = {
+  avoidMotorways: boolean
+  avoidToll: boolean
+  avoidFerries: boolean
+  avoidUnpaved: boolean
+  avoidTownsAndSignals: boolean
+}
+
+export interface StreetRouteCache {
+  fromId: Id
+  toId: Id
+  from: Pick<Routepoint, 'lat' | 'lon'>
+  to: Pick<Routepoint, 'lat' | 'lon'>
+  profile: StreetRoutingProfileId
+  avoid: StreetRoutingAvoidOptions
+  distanceKm: number
+  geometry: Pick<Routepoint, 'lat' | 'lon'>[]
+  engine: 'brouter' | 'brouter_builtin' | 'osrm'
+  calculatedAt: string
+}
+
+export interface PearlChainStreetRouting {
+  defaultProfile: StreetRoutingProfileId
+  defaultAvoid: StreetRoutingAvoidOptions
+  legOverrides: Record<string, { profile?: StreetRoutingProfileId }>
+  routes: Record<string, StreetRouteCache>
 }
 
 export interface CountryInfo {
@@ -170,6 +206,7 @@ export interface Routepoint {
   tripId: Id
   name: string
   category: RoutepointCategory
+  status?: 'active' | 'parked'
   lat: number
   lon: number
   stayMinutes: number

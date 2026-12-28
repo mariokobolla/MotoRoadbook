@@ -1,6 +1,6 @@
 import { lazy, Suspense, useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import {
-  ArrowDownToLine, ArrowRight, BedDouble, CalendarDays, Check, ChevronRight,
+  ArrowDownToLine, ArrowRight, BedDouble, CalendarDays, Check, ChevronRight, ClipboardPaste,
   Clock3, ExternalLink, Flag, Globe2, MapPin, Mountain, Route, Save, Search,
   Pencil, Plus, Printer, ShieldCheck, Ship, Sparkles, StickyNote, Sunset, Trash2, TriangleAlert,
 } from 'lucide-react'
@@ -10,7 +10,7 @@ import { bookingStatusLabels, categoryLabels, drivingMinutes, formatDate, format
 import { checkSunset, formatArrivalTime } from '../lib/sunset'
 import type { Accommodation, CountryInfo, Routepoint, RoutepointCategory, Stage, Trip } from '../types/tour'
 import { mapsCheckUrl, validCoordinates } from '../lib/geo'
-import { deleteRoutepoint, deleteStage } from '../db/planning'
+import { createEveningFuelStop, deleteStage, saveRoutepointStatus } from '../db/planning'
 import { ConfirmDialog } from './Dialog'
 import { RoutepointForm } from './RoutepointForm'
 import { StageForm } from './StageForm'
@@ -26,6 +26,10 @@ import { useAutoSavedValue } from '../hooks/useAutoSavedValue'
 import { saveNotebookField } from '../db/notebook'
 import { AutoSaveStatus } from './AutoSaveStatus'
 import { PositionAdjustButton } from './PositionAdjustButton'
+import { parseCoordinateInput, coordinateInputError } from '../lib/gpsParse'
+import { saveAccommodation } from '../db/transfers'
+import { createTripFile } from '../db/backup'
+import { tripFileName } from '../lib/tripFiles'
 
 const RouteMap = lazy(() => import('./RouteMap'))
 const KmlExchange = lazy(() => import('./KmlExchange'))
@@ -177,15 +181,51 @@ export function StagePlanner(props: StagePlannerProps) {
 function StagePlannerContent({ trip, stages, points, accommodations, selectedId, onSelect, onStory, gpsPosition }: StagePlannerProps) {
   const [editingStay, setEditingStay] = useState<{ field: 'startAccommodationId' | 'endAccommodationId'; stay?: Accommodation } | null>(null)
   const [stayMessage, setStayMessage] = useState('')
+  const [stayError, setStayError] = useState('')
+  const [clipboardBusy, setClipboardBusy] = useState(false)
   const stage = stages.find((item) => item.id === selectedId) ?? stages[0]
   const selectedPoints = useMemo(() => stage ? stagePoints(stage, points) : [], [stage, points])
   const selectedStays = useMemo(() => accommodations.filter((stay) => stay.id === stage?.startAccommodationId || stay.id === stage?.endAccommodationId), [accommodations, stage?.startAccommodationId, stage?.endAccommodationId])
   if (!stage) return <div className="panel empty-state">Noch keine Etappen für diese Reise vorhanden.</div>
+  const activeStage = stage
   const driving = drivingMinutes(stage)
   const endStay = accommodations.find((stay) => stay.id === stage.endAccommodationId)
   const bookingDestination = endStay?.address || endStay?.name || selectedPoints.at(-1)?.name || stage.title
   const stayMinutes = selectedPoints.reduce((total, point) => total + point.stayMinutes, 0)
   const sunset = checkSunset(stage, points)
+  async function readClipboardCoordinates() {
+    if (!navigator.clipboard?.readText) throw new Error('Dieser Browser bietet keinen Zugriff auf die Zwischenablage. Bitte Koordinaten manuell einfügen.')
+    const text = await navigator.clipboard.readText()
+    const coordinates = parseCoordinateInput(text)
+    if (!coordinates) throw new Error(coordinateInputError(text))
+    return coordinates
+  }
+  async function addEveningStop() {
+    setClipboardBusy(true); setStayMessage(''); setStayError('')
+    try {
+      const coordinates = await readClipboardCoordinates()
+      const name = window.prompt('Name des Abend-Stopps:', 'Abend-Tankstopp')
+      if (name === null) return
+      await createEveningFuelStop(trip.id, activeStage.id, { ...coordinates, name: name.trim() || 'Abend-Tankstopp' })
+      setStayMessage('Abend-Tankstopp als letzter Etappen-Stopp vor der Ziel-Unterkunft ergänzt. Mit „Rückgängig“ wiederherstellbar.')
+    } catch (reason) { setStayError(`Abend-Stopp konnte nicht übernommen werden: ${reason instanceof Error ? reason.message : String(reason)}`) }
+    finally { setClipboardBusy(false) }
+  }
+  async function setDestinationFromClipboard() {
+    setClipboardBusy(true); setStayMessage(''); setStayError('')
+    try {
+      const coordinates = await readClipboardCoordinates()
+      const current = accommodations.find((stay) => stay.id === activeStage.endAccommodationId)
+      const name = window.prompt('Name der Ziel-Unterkunft:', current?.name ?? 'Ziel-Unterkunft')
+      if (name === null) return
+      const saved: Accommodation = current
+        ? { ...current, ...coordinates, name: name.trim() || current.name }
+        : { id: crypto.randomUUID(), tripId: trip.id, name: name.trim() || 'Ziel-Unterkunft', type: 'other', address: '', ...coordinates, status: 'idea', notes: '' }
+      await saveAccommodation(saved, activeStage.id, 'endAccommodationId', !current)
+      setStayMessage('Ziel-Unterkunft mit GPS aktualisiert. Mit „Rückgängig“ wiederherstellbar.')
+    } catch (reason) { setStayError(`Ziel-Unterkunft konnte nicht gesetzt werden: ${reason instanceof Error ? reason.message : String(reason)}`) }
+    finally { setClipboardBusy(false) }
+  }
   return (
     <><div className="planner-layout">
       <section className="panel stage-selector" aria-label="Tagesetappe auswählen">
@@ -225,10 +265,10 @@ function StagePlannerContent({ trip, stages, points, accommodations, selectedId,
             ['Ziel-Unterkunft', stage.endAccommodationId, 'endAccommodationId'],
           ] as const).map(([label, id, field]) => {
             const stay = accommodations.find((item) => item.id === id)
-            return <div className="stay-card" key={label}><span className="eyebrow"><BedDouble size={16} aria-hidden="true" />{label}</span><h3>{stay?.name ?? 'Noch offen'}</h3>{stay && <><p>{stay.address}</p><div className="booking-badges"><span className={`badge booking-${stay.status}`}>{bookingStatusLabels[stay.status]}</span>{stay.bookingNumber && <span className="badge neutral">Code: {stay.bookingNumber}</span>}</div><p>{stay.lat !== undefined && stay.lon !== undefined ? `GPS: ${stay.lat}, ${stay.lon}` : 'GPS noch offen'}</p>{stay.notes && <p className="stay-notes">{stay.notes}</p>}{stay.bookingUrl && <ExternalLinkButton href={stay.bookingUrl}>Buchung öffnen</ExternalLinkButton>}</>}<div className="point-actions">{stay && <button className="button secondary small" onClick={() => setEditingStay({ field, stay })}>{label} bearbeiten</button>}<button className="button secondary small" onClick={() => setEditingStay({ field })}>{stay ? `Neue ${label} zuordnen` : `${label} anlegen`}</button></div></div>
+            return <div className="stay-card" key={label}><span className="eyebrow"><BedDouble size={16} aria-hidden="true" />{label}</span><h3>{stay?.name ?? 'Noch offen'}</h3>{stay && <><p>{stay.address}</p><div className="booking-badges"><span className={`badge booking-${stay.status}`}>{bookingStatusLabels[stay.status]}</span>{stay.bookingNumber && <span className="badge neutral">Code: {stay.bookingNumber}</span>}</div><p>{stay.lat !== undefined && stay.lon !== undefined ? `GPS: ${stay.lat}, ${stay.lon}` : 'GPS noch offen'}</p>{stay.notes && <p className="stay-notes">{stay.notes}</p>}{stay.bookingUrl && <ExternalLinkButton href={stay.bookingUrl}>Buchung öffnen</ExternalLinkButton>}</>}<div className="point-actions">{stay && <button className="button secondary small" onClick={() => setEditingStay({ field, stay })}>{label} bearbeiten</button>}<button className="button secondary small" onClick={() => setEditingStay({ field })}>{stay ? `Neue ${label} zuordnen` : `${label} anlegen`}</button>{field === 'endAccommodationId' && <><button type="button" className="button secondary small" disabled={clipboardBusy} onClick={() => { void addEveningStop() }}><ClipboardPaste size={15} aria-hidden="true" />📋 Tankstelle aus Zwischenablage als Abend-Stopp</button><button type="button" className="button secondary small" disabled={clipboardBusy} onClick={() => { void setDestinationFromClipboard() }}><ClipboardPaste size={15} aria-hidden="true" />📋 Ziel-Unterkunft aus Zwischenablage setzen</button></>}</div></div>
           })}
         </div>
-        <p className="feedback" role="status">{stayMessage}</p>
+        <p className="feedback" role="status">{stayMessage}</p>{stayError && <p className="notice error" role="alert">{stayError}</p>}
         <BookingSearch key={`${stage.id}-${bookingDestination}`} destination={bookingDestination} stageDate={stage.date} />
         {stage.ferry && <div className="ferry-card"><h3><Ship size={19} aria-hidden="true" />{stage.ferry.route}</h3><p>{stage.ferry.operator}</p><dl><div><dt>Check-in</dt><dd>{stage.ferry.checkInTime ?? 'Offen'}</dd></div><div><dt>Abfahrt</dt><dd>{stage.ferry.departureTime ?? 'Offen'}</dd></div><div><dt>Ticket-Nr.</dt><dd>{stage.ferry.ticketNumber ?? 'Noch kein Ticket'}</dd></div></dl><p>{stage.ferry.notes}</p></div>}
         <h3 className="subheading">Unterwegs entdecken <span>{selectedPoints.length}</span></h3>
@@ -245,14 +285,23 @@ function StagePlannerContent({ trip, stages, points, accommodations, selectedId,
 export function RoutepointPool({ tripId, tripName, points, stages }: { tripId: string; tripName: string; points: Routepoint[]; stages: Stage[] }) {
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState<RoutepointCategory | 'all'>('all')
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'parked'>('all')
+  const [compact, setCompact] = useState(true)
   const [editing, setEditing] = useState<Routepoint | 'new' | null>(null)
-  const [deleting, setDeleting] = useState<Routepoint | null>(null)
   const [importing, setImporting] = useState(false)
   const [message, setMessage] = useState('')
   const filtered = points.filter((point) =>
     (category === 'all' || point.category === category) &&
+    (statusFilter === 'all' || (point.status ?? 'active') === statusFilter) &&
     `${point.name} ${point.description}`.toLocaleLowerCase('de-DE').includes(query.toLocaleLowerCase('de-DE')),
   )
+  async function toggleParked(point: Routepoint) {
+    try {
+      const parked = point.status !== 'parked'
+      await saveRoutepointStatus(point, parked ? 'parked' : 'active')
+      setMessage(`${point.name} ${parked ? 'geparkt' : 'aktiviert'}.`)
+    } catch (error) { setMessage(`Status konnte nicht geändert werden: ${error instanceof Error ? error.message : String(error)}`) }
+  }
   return (
     <>
       <div className="manager-toolbar"><button className="button primary" onClick={() => setImporting(true)}><Sparkles size={17} aria-hidden="true" />KI-Ideen importieren</button><button className="button secondary" onClick={() => setEditing('new')}><Plus size={17} aria-hidden="true" />Ziel anlegen</button></div>
@@ -261,17 +310,18 @@ export function RoutepointPool({ tripId, tripName, points, stages }: { tripId: s
       <div className="filter-bar">
         <label className="search-field"><Search size={19} aria-hidden="true" /><span className="sr-only">Ziele durchsuchen</span><input type="search" placeholder="Welchen Ort suchst du?" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
         <label className="category-select"><span className="sr-only">Kategorie filtern</span><select value={category} onChange={(event) => setCategory(event.target.value as RoutepointCategory | 'all')}><option value="all">Alle Kategorien</option>{Object.entries(categoryLabels).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
+        <label className="category-select"><span className="sr-only">Zielstatus filtern</span><select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value as typeof statusFilter)}><option value="all">Alle</option><option value="active">Nur Aktive</option><option value="parked">Geparkt</option></select></label>
+        <div className="point-actions"><button type="button" className="button secondary small" aria-pressed={compact} onClick={() => setCompact(true)}>Kompakt</button><button type="button" className="button secondary small" aria-pressed={!compact} onClick={() => setCompact(false)}>Detail</button></div>
         <span className="muted text-sm" role="status">{filtered.length} von {points.length} Zielen</span>
       </div>
       <div className="pool-grid">{filtered.map((point) => {
         const assigned = stages.filter((stage) => stage.routepointIds.includes(point.id))
-        return <div className="panel pool-card" key={point.id}><RoutepointCard point={point} /><div className="pool-assignment"><Route size={14} aria-hidden="true" />{assigned.length ? assigned.map((stage) => `Tag ${stage.dayNumber}`).join(' · ') : 'Noch frei · Idee für unterwegs'}</div><div className="point-actions"><button className="button secondary small" onClick={() => setEditing(point)} aria-label={`${point.name} bearbeiten`}><Pencil size={15} aria-hidden="true" />Bearbeiten</button><button className="button secondary small" onClick={() => setDeleting(point)} aria-label={`${point.name} löschen`}><Trash2 size={15} aria-hidden="true" />Löschen</button></div></div>
+        return <div className={`panel pool-card ${point.status === 'parked' ? 'pool-card-parked' : ''}`} key={point.id}><RoutepointCard point={point} compact={compact} /><div className="pool-assignment"><Route size={14} aria-hidden="true" />{assigned.length ? assigned.map((stage) => `Tag ${stage.dayNumber}`).join(' · ') : 'Noch frei · Idee für unterwegs'}{point.status === 'parked' ? ' · Geparkt' : ''}</div><div className="point-actions"><button className="button secondary small" onClick={() => setEditing(point)} aria-label={`${point.name} bearbeiten`}><Pencil size={15} aria-hidden="true" />Bearbeiten</button><button type="button" className="button secondary small" onClick={() => { void toggleParked(point) }}>{point.status === 'parked' ? 'Aktivieren' : 'Parken'}</button></div></div>
       })}</div>
       {!filtered.length && <div className="panel empty-state">Keine passenden Ziele gefunden. Versuche einen anderen Suchbegriff oder Filter.</div>}
       <p className="page-hint"><Globe2 size={15} aria-hidden="true" />Beschreibungen und Koordinaten sind offline dabei. Externe Links benötigen Internet.</p>
       {importing && <Suspense fallback={<p role="status">Importvorschau wird geöffnet …</p>}><IdeaImporter tripId={tripId} onClose={() => setImporting(false)} onImported={(added) => { setImporting(false); setQuery(''); setCategory('all'); setMessage(`${added.length} Ziele auf diesem Gerät importiert. Perlenkette öffnen, um sie einzuplanen.`) }} /></Suspense>}
       {editing && <RoutepointForm tripId={tripId} {...(editing === 'new' ? {} : { point: editing })} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); setMessage('Ziel auf diesem Gerät gespeichert.') }} />}
-      {deleting && <ConfirmDialog title="Ziel löschen?" onClose={() => setDeleting(null)} onConfirm={async () => { await deleteRoutepoint(tripId, deleting.id); setDeleting(null); setMessage('Ziel und seine Zuordnungen gelöscht. Bereits geschriebene Story-Texte bleiben erhalten. Etappen-Distanzen bitte prüfen.') }}><p>„{deleting.name}“ endgültig aus Ziele-Pool, Etappen-Zuordnungen und Perlenkette entfernen? Story-Auswahlen werden bereinigt, fertige Texte bleiben erhalten. Etappen-Distanzen und Unterkünfte werden nicht automatisch angepasst.</p></ConfirmDialog>}
     </>
   )
 }
@@ -311,10 +361,13 @@ function CountryInfoCard({ country }: { country: CountryInfo }) {
       </section>
 }
 
-export function BackupView() {
+export function BackupView({ trip, onTripImported }: { trip?: Trip; onTripImported?: (trip: Trip) => void }) {
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
   const [storageMessage, setStorageMessage] = useState('')
+  const [tripCommitMessage, setTripCommitMessage] = useState('')
+  const [incrementTripVersion, setIncrementTripVersion] = useState(true)
+  const [tripExportMessage, setTripExportMessage] = useState('')
   async function download() {
     setBusy(true)
     setMessage('')
@@ -340,11 +393,22 @@ export function BackupView() {
       setStorageMessage(`Speicheranfrage fehlgeschlagen: ${error instanceof Error ? error.message : String(error)}`)
     }
   }
+  async function downloadTrip() {
+    if (!trip) return
+    setBusy(true); setTripExportMessage('')
+    try {
+      const file = await createTripFile(trip.id, tripCommitMessage, incrementTripVersion)
+      downloadText(tripFileName(file), JSON.stringify(file, null, 2), 'application/json')
+      setTripExportMessage(`Einzelreise v${file.version} erstellt; Download gestartet.`)
+    } catch (error) { setTripExportMessage(`Einzelreise-Export fehlgeschlagen: ${error instanceof Error ? error.message : String(error)}`) } finally { setBusy(false) }
+  }
   return (
     <div className="backup-layout">
-      <section className="panel backup-card"><span className="large-icon"><ArrowDownToLine size={30} aria-hidden="true" /></span><span className="eyebrow">DEINE DATEN GEHÖREN DIR</span><h2>Ein Backup für alle Wege.</h2><p>Exportiere alle Reisen, Etappen, Ziele, Unterkünfte, Länderinfos und Checklisten als vollständige JSON-Datei. Direkt von deinem Gerät, ohne Cloud und ohne Konto.</p><button className="button primary" onClick={download} disabled={busy}><ArrowDownToLine size={18} aria-hidden="true" />{busy ? 'Exportiert …' : 'JSON-Backup herunterladen'}</button><p className="feedback" role="status">{message}</p><div className="backup-includes">{['Alle Reisen & Notizen', 'Etappen & Fährinformationen', 'Ziele & Unterkünfte', 'Länder- & Reiseinfos', 'Packliste & Motorrad-Check'].map((text) => <span key={text}><Check size={16} aria-hidden="true" />{text}</span>)}</div></section>
+      <section className="panel backup-card"><span className="large-icon"><ArrowDownToLine size={30} aria-hidden="true" /></span><span className="eyebrow">DEINE DATEN GEHÖREN DIR</span><h2>Ein Backup für alle Wege.</h2><p>Exportiere alle Reisen, Etappen, Ziele, Unterkünfte, Länderinfos und Checklisten als vollständige JSON-Datei. Direkt von deinem Gerät, ohne Cloud und ohne Konto.</p><button className="button primary" onClick={download} disabled={busy}><ArrowDownToLine size={18} aria-hidden="true" />{busy ? 'Exportiert …' : 'JSON-Backup herunterladen'}</button><p className="feedback" role="status">{message}</p>
+        {trip && <div className="single-trip-export"><h3>Aktive Reise einzeln exportieren</h3><p className="page-hint">Nur „{trip.name}“ mit ihren zugehörigen Datensätzen. Das vollständige JSON-Backup bleibt davon unabhängig.</p><label className="story-field">Versionsnotiz / Commit-Message<input maxLength={160} value={tripCommitMessage} onChange={(event) => setTripCommitMessage(event.target.value)} placeholder="z. B. Koman-Fähre raus, mehr Durmitor" /></label><label className="story-consent"><input type="checkbox" checked={incrementTripVersion} onChange={(event) => setIncrementTripVersion(event.target.checked)} /><span>Versionsnummer beim Export erhöhen (v{(trip.version ?? 1) + (incrementTripVersion ? 1 : 0)})</span></label><button className="button secondary" onClick={() => { void downloadTrip() }} disabled={busy || !tripCommitMessage.trim()}><ArrowDownToLine size={17} aria-hidden="true" />Einzelreise-JSON herunterladen</button><p className="feedback" role="status">{tripExportMessage}</p></div>}
+        <div className="backup-includes">{['Alle Reisen & Notizen', 'Etappen & Fährinformationen', 'Ziele & Unterkünfte', 'Länder- & Reiseinfos', 'Packliste & Motorrad-Check'].map((text) => <span key={text}><Check size={16} aria-hidden="true" />{text}</span>)}</div></section>
       <section className="panel backup-info"><ShieldCheck size={27} aria-hidden="true" /><h2>Lokal. Privat. Offline.</h2><p>Deine Planung liegt in der IndexedDB dieses Browsers. Nach dem ersten vollständigen Laden und dem Offline-Bereit-Hinweis lässt sich die App ohne Netz öffnen. Perlenketten, GPX-Geometrie und Story-Entwürfe sind im Export enthalten; lokale API-Keys nicht.</p><p>Browserdaten löschen, privater Modus oder ein Gerätewechsel können lokale Daten entfernen. Ein Export ist deshalb dein wichtigstes Sicherheitsnetz.</p><button className="button secondary" onClick={persist}>Dauerhaften Speicher anfragen</button><p className="feedback" role="status">{storageMessage}</p><div className="notice"><StickyNote size={18} aria-hidden="true" /><p>Für den Gerätewechsel zuerst exportieren und die Datei über OneDrive übertragen. Der bestätigte Import ersetzt den lokalen Stand. Kartenkacheln und externe Webseiten werden nicht mitgesichert.</p></div><h3>Auf dem Smartphone installieren</h3><p>Android/Chrome: Browsermenü → „App installieren“. iPhone/Safari: Teilen → „Zum Home-Bildschirm“. Installation über HTTPS, lokal am Laptop auch über localhost.</p></section>
-      <BackupImporter />
+      <BackupImporter onTripImported={(imported) => onTripImported?.(imported)} />
       <section className="panel companion-help"><h2>Hilfe für Mitfahrer · iPhone &amp; erste Schritte</h2><ol>
         <li>App-Adresse in Safari öffnen. Über „Teilen“ → „Zum Home-Bildschirm“ → „Hinzufügen“ wie eine App ablegen. Einmal online laden und auf „offline verfügbar“ warten.</li>
         <li>Oben über das Barrierefreiheits-Symbol Schrift vergrößern oder Sonnen-Kontrast aktivieren. Für Vorlesen unter iPhone-Einstellungen → Bedienungshilfen → Gesprochene Inhalte / Lesen &amp; Sprechen eine deutsche Stimme herunterladen (Bezeichnung je nach iOS-Version). Ohne lokale Stimme wird nichts online vorgelesen.</li>

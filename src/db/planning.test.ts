@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { createBackup, MotoRoadbookDatabase } from './database'
-import { adoptPearlChain, deleteRoutepoint, deleteStage, deleteTrip, importIdeas, loadStandardChecklist, savePearlChain, saveRoutepoint, saveRoutepointPosition, saveStage, saveTrip } from './planning'
+import { adoptPearlChain, branchTrip, createEveningFuelStop, deleteRoutepoint, deleteStage, deleteTrip, importIdeas, loadStandardChecklist, savePearlChain, saveRoutepoint, saveRoutepointPosition, saveRoutepointStatus, saveStage, saveTrip } from './planning'
 import { COUNTRY_REFERENCE_SCOPE, referenceCountries } from './countries'
 import { seedRoutepoints, seedStages, seedTrip } from './seed'
 import { addCalendarDays, previewDays } from '../lib/stageCutter'
@@ -100,6 +100,41 @@ describe('atomic planning operations', () => {
     expect(await database.checklistItems.count()).toBe(0)
   })
 
+  it('branches the complete trip with new IDs and parent/version metadata without changing the source', async () => {
+    const database = await openDatabase()
+    const selected = seedRoutepoints.slice(0, 3).map((point) => point.id)
+    await loadStandardChecklist(seedTrip.id, database)
+    await savePearlChain(seedTrip.id, { ...plan, pointIds: selected, startPointId: selected[0]!, cutAfterPointIds: [selected[1]!] }, database)
+    const original = (await database.trips.get(seedTrip.id))!
+    await database.trips.update(seedTrip.id, { version: 4, journalEntries: [{ id: 'old-log', date: seedTrip.startDate, text: 'Original', source: 'manual' }] })
+    const sourceStages = await database.stages.where('tripId').equals(seedTrip.id).toArray()
+    const sourcePoints = await database.routepoints.where('tripId').equals(seedTrip.id).toArray()
+    const sourceStays = await database.accommodations.where('tripId').equals(seedTrip.id).toArray()
+    const undoCount = getUndoHistory(database).getSnapshot().count
+    const branch = await branchTrip(seedTrip.id, 'Mehr Bergpässe', database)
+
+    expect(branch).toMatchObject({ name: original.name, version: 5, commitMessage: 'Mehr Bergpässe', parentTripName: original.name, parentVersion: 4 })
+    expect(branch.id).not.toBe(seedTrip.id)
+    expect(branch.branchedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/)
+    expect(branch.journalEntries?.[0]?.id).not.toBe('old-log')
+    const branchPoints = await database.routepoints.where('tripId').equals(branch.id).toArray()
+    const branchStages = await database.stages.where('tripId').equals(branch.id).toArray()
+    const branchStays = await database.accommodations.where('tripId').equals(branch.id).toArray()
+    const branchCountries = await database.countryInfos.where('tripId').equals(branch.id).toArray()
+    const branchChecklist = await database.checklistItems.where('tripId').equals(branch.id).toArray()
+    expect(branchPoints.every((point) => !sourcePoints.some((originalPoint) => originalPoint.id === point.id))).toBe(true)
+    expect(branchStages.every((stage) => !sourceStages.some((originalStage) => originalStage.id === stage.id))).toBe(true)
+    expect(branchStays.every((stay) => !sourceStays.some((originalStay) => originalStay.id === stay.id))).toBe(true)
+    expect(branchStages.every((stage) => stage.routepointIds.every((id) => branchPoints.some((point) => point.id === id)))).toBe(true)
+    expect(branchStages.every((stage) => [stage.startAccommodationId, stage.endAccommodationId].every((id) => id === undefined || branchStays.some((stay) => stay.id === id)))).toBe(true)
+    expect(branch.pearlChain?.pointIds.every((id) => branchPoints.some((point) => point.id === id))).toBe(true)
+    expect(branch.pearlChain?.cutAfterPointIds.every((id) => branchPoints.some((point) => point.id === id))).toBe(true)
+    expect(branchCountries.length).toBeGreaterThan(0)
+    expect(branchChecklist.length).toBeGreaterThan(0)
+    expect(await database.trips.get(seedTrip.id)).toMatchObject({ version: 4, journalEntries: [{ id: 'old-log', text: 'Original' }] })
+    expect(getUndoHistory(database).getSnapshot().count).toBe(undoCount)
+  })
+
   it('rolls back metadata creation and cascading deletion if a dependent write fails', async () => {
     const database = await openDatabase()
     await loadStandardChecklist(seedTrip.id, database)
@@ -121,6 +156,22 @@ describe('atomic planning operations', () => {
     const added = await importIdeas(seedTrip.id, [idea], database)
     expect(added[0]).toMatchObject({ tripId: seedTrip.id, googleMapsUrl: 'https://www.google.com/maps/search/?api=1&query=43,18&hl=de' })
     expect(await database.routepoints.get(added[0]!.id)).toEqual(added[0])
+  })
+  it('parks and reactivates routepoints with Undo, and appends an undoable evening fuel stop to the stage end', async () => {
+    const database = await openDatabase()
+    const original = seedRoutepoints[0]!
+    await saveRoutepointStatus(original, 'parked', { ...plan, pointIds: [original.id, ...plan.pointIds.filter((id) => id !== original.id)], cutAfterPointIds: [] }, database)
+    expect(await database.routepoints.get(original.id)).toMatchObject({ status: 'parked' })
+    expect((await database.trips.get(seedTrip.id))?.pearlChain?.pointIds).not.toContain(original.id)
+    await getUndoHistory(database).undo()
+    expect(await database.routepoints.get(original.id)).toEqual(original)
+    const stage = seedStages[0]!
+    const point = await createEveningFuelStop(seedTrip.id, stage.id, { name: 'Abend-Tankstopp', lat: 43.3, lon: 17.8 }, database)
+    expect(point).toMatchObject({ category: 'fuel', name: 'Abend-Tankstopp', lat: 43.3, lon: 17.8 })
+    expect((await database.stages.get(stage.id))?.routepointIds.at(-1)).toBe(point.id)
+    await getUndoHistory(database).undo()
+    expect(await database.routepoints.get(point.id)).toBeUndefined()
+    expect((await database.stages.get(stage.id))?.routepointIds).toEqual(stage.routepointIds)
   })
   it('cleans point references, selected story IDs and stored chain endpoints without erasing written stories', async () => {
     const database = await openDatabase()
@@ -160,6 +211,16 @@ describe('atomic planning operations', () => {
     database.close()
     await database.open()
     expect(await database.stages.count()).toBe(2)
+  })
+  it('adopts a roundtrip homecoming without storing a synthetic routepoint ID', async () => {
+    const database = await openDatabase()
+    const previous = await database.stages.toArray()
+    const roundtripPlan = { ...plan, pointIds: plan.pointIds.slice(0, 2), cutAfterPointIds: [], roundtripToStart: true }
+    const created = await adoptPearlChain(seedTrip.id, roundtripPlan, previous, true, database)
+    const routeIds = created.flatMap((stage) => stage.routepointIds)
+    expect(routeIds).toEqual([...roundtripPlan.pointIds, roundtripPlan.pointIds[0]])
+    expect(routeIds.every((id) => !id.includes('::roundtrip'))).toBe(true)
+    expect(created.at(-1)?.title).toContain('Rückkehr')
   })
   it('rejects foreign/missing points and empty adoption without changing existing stages', async () => {
     const database = await openDatabase()

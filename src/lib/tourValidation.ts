@@ -1,4 +1,4 @@
-import type { Accommodation, ChecklistItem, CountryInfo, ImportedTrack, PearlChainPlan, PolarstepsDraft, Routepoint, Stage, StageCuttingOptions, TravelerProfile, Trip } from '../types/tour'
+import type { Accommodation, ChecklistItem, CountryInfo, ImportedTrack, PearlChainPlan, PearlChainStreetRouting, PolarstepsDraft, Routepoint, Stage, StageCuttingOptions, StreetRouteCache, StreetRoutingAvoidOptions, StreetRoutingProfileId, TravelerProfile, Trip } from '../types/tour'
 import { validCoordinates, trackDistanceKm } from './geo'
 import { optionalHttpUrl, parseIdeaValues } from './ideaImport'
 import { addCalendarDays, validateCuttingOptions } from './stageCutter'
@@ -51,6 +51,7 @@ export function parseRoutepoint(value: unknown): Routepoint {
       return { label: textValue(link.label, 'Link-Beschriftung'), url: checkUrl(textValue(link.url, 'Link-URL', true), 'Link-URL') }
     }),
   }
+  if (row.status !== undefined) result.status = choice(row.status, ['active', 'parked'], 'Zielstatus')
   if (row.wikipediaUrl !== undefined) result.wikipediaUrl = textValue(row.wikipediaUrl, 'Wikipedia-URL')
   if (row.googleMapsUrl !== undefined) result.googleMapsUrl = checkUrl(textValue(row.googleMapsUrl, 'Maps-URL'), 'Maps-URL')
   return result
@@ -139,7 +140,71 @@ function parsePearlChain(value: unknown): PearlChainPlan {
   validateCuttingOptions(checked)
   const result: PearlChainPlan = { pointIds: strings(row.pointIds, 'Perlenketten-Ziele'), cutAfterPointIds: strings(row.cutAfterPointIds, 'Schnittmarken'), options: checked }
   for (const key of ['startPointId', 'endPointId'] as const) if (row[key] !== undefined) result[key] = textValue(row[key], key, true)
+  if (row.streetRouting !== undefined) result.streetRouting = parsePearlChainStreetRouting(row.streetRouting)
   return result
+}
+
+function parseStreetAvoidOptions(value: unknown): StreetRoutingAvoidOptions {
+  const row = object(value, 'Straßenrouting-Vermeiden')
+  const keys = ['avoidMotorways', 'avoidToll', 'avoidFerries', 'avoidUnpaved', 'avoidTownsAndSignals'] as const
+  const result = {} as StreetRoutingAvoidOptions
+  for (const key of keys) {
+    if (typeof row[key] !== 'boolean') throw new Error(`${key}: Wahrheitswert erforderlich.`)
+    result[key] = row[key]
+  }
+  return result
+}
+
+function parseStreetRouteCache(value: unknown): StreetRouteCache {
+  const row = object(value, 'Straßenroute')
+  const from = object(row.from, 'Straßenroute Start'), to = object(row.to, 'Straßenroute Ziel')
+  const fromPoint = { lat: numberValue(from.lat, 'Straßenroute Start lat'), lon: numberValue(from.lon, 'Straßenroute Start lon') }
+  const toPoint = { lat: numberValue(to.lat, 'Straßenroute Ziel lat'), lon: numberValue(to.lon, 'Straßenroute Ziel lon') }
+  coordinates(fromPoint.lat, fromPoint.lon); coordinates(toPoint.lat, toPoint.lon)
+  const geometry = list(row.geometry, 'Straßenrouten-Geometrie').map((item) => {
+    const point = object(item, 'Straßenrouten-Koordinate')
+    const lat = numberValue(point.lat, 'Routenpunkt lat'), lon = numberValue(point.lon, 'Routenpunkt lon')
+    coordinates(lat, lon)
+    return { lat, lon }
+  })
+  if (geometry.length < 2) throw new Error('Straßenrouten-Geometrie braucht mindestens zwei Punkte.')
+  return {
+    fromId: textValue(row.fromId, 'Straßenroute Start-ID', true),
+    toId: textValue(row.toId, 'Straßenroute Ziel-ID', true),
+    from: fromPoint,
+    to: toPoint,
+    profile: choice(row.profile, ['moto_smooth', 'moto_curvy', 'transit_fast', 'enduro_gravel'], 'Motorradprofil'),
+    avoid: parseStreetAvoidOptions(row.avoid),
+    distanceKm: numberValue(row.distanceKm, 'Straßenrouten-Distanz', 0),
+    geometry,
+    engine: choice(row.engine, ['brouter', 'brouter_builtin', 'osrm'], 'Routing-Quelle'),
+    calculatedAt: timestamp(row.calculatedAt, 'Straßenrouten-Berechnungszeit'),
+  }
+}
+
+function parsePearlChainStreetRouting(value: unknown): PearlChainStreetRouting {
+  const row = object(value, 'Perlenketten-Straßenrouting')
+  const overrides = object(row.legOverrides, 'Abschnittsprofile')
+  const legOverrides: PearlChainStreetRouting['legOverrides'] = {}
+  for (const [key, value] of Object.entries(overrides)) {
+    const override = object(value, 'Abschnittsprofil')
+    const parsed: { profile?: StreetRoutingProfileId } = {}
+    if (override.profile !== undefined) parsed.profile = choice(override.profile, ['moto_smooth', 'moto_curvy', 'transit_fast', 'enduro_gravel'], 'Abschnittsprofil')
+    legOverrides[textValue(key, 'Abschnitts-ID', true)] = parsed
+  }
+  const routesRecord = object(row.routes, 'Gespeicherte Straßenrouten')
+  const routes: PearlChainStreetRouting['routes'] = {}
+  for (const [key, value] of Object.entries(routesRecord)) {
+    const parsed = parseStreetRouteCache(value)
+    if (key !== JSON.stringify([parsed.fromId, parsed.toId])) throw new Error('Straßenrouten-Schlüssel passt nicht zu Start und Ziel.')
+    routes[textValue(key, 'Straßenrouten-Schlüssel', true)] = parsed
+  }
+  return {
+    defaultProfile: choice(row.defaultProfile, ['moto_smooth', 'moto_curvy', 'transit_fast', 'enduro_gravel'], 'Standard-Motorradprofil'),
+    defaultAvoid: parseStreetAvoidOptions(row.defaultAvoid),
+    legOverrides,
+    routes,
+  }
 }
 
 export function parseTravelerProfile(value: unknown): TravelerProfile {
@@ -154,6 +219,19 @@ export function parseTrip(value: unknown): Trip {
     startDate: date(row.startDate, 'Reisestart'), endDate: date(row.endDate, 'Reiseende'), notes: textValue(row.notes, 'Reisenotizen'), countryCodes: strings(row.countryCodes, 'Länderliste'),
   }
   if (result.startDate > result.endDate) throw new Error('Reiseende liegt vor dem Start.')
+  if (row.version !== undefined) {
+    const version = numberValue(row.version, 'Reiseversion', 1)
+    if (!Number.isSafeInteger(version)) throw new Error('Reiseversion muss eine positive ganze Zahl sein.')
+    result.version = version
+  }
+  if (row.commitMessage !== undefined) result.commitMessage = textValue(row.commitMessage, 'Versionsnotiz')
+  if (row.parentTripName !== undefined) result.parentTripName = textValue(row.parentTripName, 'Vorgänger-Reisename', true)
+  if (row.parentVersion !== undefined) {
+    const version = numberValue(row.parentVersion, 'Vorgängerversion', 1)
+    if (!Number.isSafeInteger(version)) throw new Error('Vorgängerversion muss eine positive ganze Zahl sein.')
+    result.parentVersion = version
+  }
+  if (row.branchedAt !== undefined) result.branchedAt = timestamp(row.branchedAt, 'Abzweig-Zeitpunkt')
   if (row.pearlChain !== undefined) result.pearlChain = parsePearlChain(row.pearlChain)
   if (row.travelerProfile !== undefined) result.travelerProfile = parseTravelerProfile(row.travelerProfile)
   if (row.emergencyNotes !== undefined) result.emergencyNotes = textValue(row.emergencyNotes, 'Notfallnotizen')

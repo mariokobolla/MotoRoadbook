@@ -63,3 +63,43 @@ export function nearestNeighbor(points: Routepoint[], startId?: string, endId?: 
   if (end) result.push(end)
   return result
 }
+
+export function sortPointsAlongCorridor(points: Routepoint[], path: readonly Coordinates[], corridorKm: number) {
+  if (path.length < 2 || path.some((point) => !validCoordinates(point))) throw new Error('Die gezeichnete Runde braucht mindestens zwei gültige GPS-Punkte.')
+  if (!Number.isFinite(corridorKm) || corridorKm <= 0) throw new Error('Der Magnet-Korridor muss größer als 0 km sein.')
+  assertUniquePoints(points)
+  const referenceLat = path.reduce((sum, point) => sum + point.lat, 0) / path.length
+  const xScale = 111.32 * Math.cos(referenceLat * Math.PI / 180)
+  const xy = (point: Coordinates) => ({ x: point.lon * xScale, y: point.lat * 110.574 })
+  const projectedPath = path.map(xy)
+  const cumulative = [0]
+  for (let index = 1; index < projectedPath.length; index++) {
+    const previous = projectedPath[index - 1]!, current = projectedPath[index]!
+    cumulative.push(cumulative[index - 1]! + Math.hypot(current.x - previous.x, current.y - previous.y))
+  }
+  const matches: { point: Routepoint; along: number; index: number }[] = []
+  points.forEach((point, index) => {
+    if (!validCoordinates(point)) return
+    const target = xy(point)
+    let nearestDistance = Infinity
+    let along = 0
+    for (let segment = 0; segment < projectedPath.length - 1; segment++) {
+      const start = projectedPath[segment]!, end = projectedPath[segment + 1]!
+      const dx = end.x - start.x, dy = end.y - start.y
+      const lengthSquared = dx * dx + dy * dy
+      const fraction = lengthSquared ? Math.max(0, Math.min(1, ((target.x - start.x) * dx + (target.y - start.y) * dy) / lengthSquared)) : 0
+      const projectedX = start.x + fraction * dx, projectedY = start.y + fraction * dy
+      const distance = Math.hypot(target.x - projectedX, target.y - projectedY)
+      if (distance < nearestDistance) {
+        nearestDistance = distance
+        along = cumulative[segment]! + fraction * Math.sqrt(lengthSquared)
+      }
+    }
+    if (nearestDistance <= corridorKm) matches.push({ point, along, index })
+  })
+  return matches.sort((a, b) => a.along - b.along || a.index - b.index).map(({ point }) => point)
+}
+
+export function isRoutepointDimmed(point: Routepoint, selectedIds: ReadonlySet<string>) {
+  return point.status === 'parked' || !selectedIds.has(point.id)
+}

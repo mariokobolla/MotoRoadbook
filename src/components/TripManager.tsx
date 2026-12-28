@@ -1,14 +1,17 @@
 import { useState, type FormEvent } from 'react'
-import { Pencil, Plus, Trash2 } from 'lucide-react'
+import { Download, GitBranch, Pencil, Plus, Trash2 } from 'lucide-react'
 import type { CountryInfo, Trip } from '../types/tour'
 import { canonicalCountryCode } from '../db/countries'
-import { deleteTrip, saveTrip } from '../db/planning'
+import { branchTrip, deleteTrip, saveTrip } from '../db/planning'
 import { defaultTravelerProfile } from '../lib/travelerProfile'
 import { localCalendarDate } from '../lib/booking'
-import { Dialog, ConfirmDialog } from './Dialog'
+import { Dialog } from './Dialog'
 import { TravelerProfileFields } from './TravelerProfileForm'
 import { flushAllAutoSaves } from '../lib/autoSave'
 import { db } from '../db/database'
+import { createTripFile } from '../db/backup'
+import { downloadText } from '../lib/files'
+import { tripFileName } from '../lib/tripFiles'
 
 function TripForm({ trip, catalog, onClose, onSaved }: { trip?: Trip; catalog: CountryInfo[]; onClose: () => void; onSaved: (trip: Trip) => void }) {
   const [form, setForm] = useState(() => {
@@ -51,7 +54,12 @@ function TripForm({ trip, catalog, onClose, onSaved }: { trip?: Trip; catalog: C
 }
 
 export default function TripManager({ trip, catalog, onSaved, onDeleted }: { trip?: Trip; catalog: CountryInfo[]; onSaved: (trip: Trip) => void; onDeleted: () => void }) {
-  const [editing, setEditing] = useState<Trip | 'new' | null>(null), [deleting, setDeleting] = useState(false), [error, setError] = useState('')
+  const [editing, setEditing] = useState<Trip | 'new' | null>(null), [deleting, setDeleting] = useState(false), [error, setError] = useState(''), [feedback, setFeedback] = useState('')
+  const [versionDialog, setVersionDialog] = useState<'export' | 'branch' | null>(null)
+  const [versionMessage, setVersionMessage] = useState('')
+  const [incrementVersion, setIncrementVersion] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const [deleteMessage, setDeleteMessage] = useState('Sicherung vor dem Löschen')
   async function openEditing(isNew: boolean) {
     try {
       await flushAllAutoSaves()
@@ -64,13 +72,69 @@ export default function TripManager({ trip, catalog, onSaved, onDeleted }: { tri
       setError('')
     } catch (error) { setError(`Reiseformular konnte nicht geöffnet werden: ${String(error)}`) }
   }
+  async function saveVersionAction(event: FormEvent) {
+    event.preventDefault()
+    if (!trip || !versionDialog) return
+    setBusy(true); setError(''); setFeedback('')
+    try {
+      if (versionDialog === 'branch') {
+        const branched = await branchTrip(trip.id, versionMessage)
+        setVersionDialog(null)
+        setVersionMessage('')
+        onSaved(branched)
+      } else {
+        const file = await createTripFile(trip.id, versionMessage, incrementVersion)
+        downloadText(tripFileName(file), JSON.stringify(file, null, 2), 'application/json')
+        setVersionDialog(null)
+        setVersionMessage('')
+        setFeedback(`Einzelreise v${file.version} exportiert; Download gestartet.`)
+      }
+    } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)) } finally { setBusy(false) }
+  }
+  async function backupAndDelete() {
+    if (!trip) return
+    setBusy(true); setError('')
+    try {
+      const file = await createTripFile(trip.id, deleteMessage || 'Sicherung vor dem Löschen', false)
+      downloadText(tripFileName(file), JSON.stringify(file, null, 2), 'application/json')
+      await deleteTrip(trip.id, true)
+      setDeleting(false)
+      onDeleted()
+    } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)) } finally { setBusy(false) }
+  }
+  async function deleteWithoutBackup() {
+    if (!trip) return
+    setBusy(true); setError('')
+    try { await deleteTrip(trip.id, true); setDeleting(false); onDeleted() }
+    catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)) } finally { setBusy(false) }
+  }
   return <div className="trip-actions">
     <button className="button secondary small" onClick={() => { void openEditing(true) }}><Plus size={16} aria-hidden="true" />Neue Reise anlegen</button>
-    {trip && <>    <button className="button secondary small" onClick={() => { void openEditing(false) }}><Pencil size={15} aria-hidden="true" />Reise bearbeiten</button><button className="button secondary small" onClick={() => setDeleting(true)}><Trash2 size={15} aria-hidden="true" />Reise löschen</button></>}
+    {trip && <>
+      <button className="button secondary small" onClick={() => { setVersionDialog('branch'); setVersionMessage('') }}><GitBranch size={15} aria-hidden="true" />🌿 Variante abzweigen</button>
+      <button className="button secondary small" onClick={() => { setVersionDialog('export'); setVersionMessage(trip.commitMessage ?? ''); setIncrementVersion(true) }}><Download size={15} aria-hidden="true" />Einzelreise exportieren</button>
+      <button className="button secondary small" onClick={() => { setError(''); setDeleting(true) }}><Pencil size={15} aria-hidden="true" />Reise bearbeiten</button>
+      <button className="button secondary small" onClick={() => setDeleting(true)}><Trash2 size={15} aria-hidden="true" />Reise löschen</button>
+    </>}
     {error && <p className="notice error" role="alert">{error}</p>}
+    {feedback && <p className="feedback" role="status">{feedback}</p>}
     {editing && <TripForm {...(editing !== 'new' ? { trip: editing } : {})} catalog={catalog} onClose={() => setEditing(null)} onSaved={(saved) => { setEditing(null); onSaved(saved) }} />}
-    {deleting && trip && <ConfirmDialog title="Reise endgültig löschen?" confirmLabel="Reise endgültig löschen" onClose={() => setDeleting(false)} onConfirm={async () => {
-      await deleteTrip(trip.id, true); setDeleting(false); onDeleted()
-    }}><p>„{trip.name}“ mit allen Etappen, Zielen, Unterkünften, Buchungen, Länderinfos, Checklisten, GPX-Spuren und Story-Entwürfen endgültig löschen?</p><p>Nur diese Reise wird atomar entfernt. Andere Reisen und der Referenzkatalog bleiben erhalten. Dies ist nur mit einem vorher exportierten JSON-Backup rückgängig zu machen. Nach der letzten Reise bleibt die App leer; eine neue Reise lässt sich jederzeit anlegen.</p></ConfirmDialog>}
+    {versionDialog && trip && <Dialog title={versionDialog === 'branch' ? 'Reisevariante abzweigen' : 'Einzelreise exportieren'} onClose={() => setVersionDialog(null)} busy={busy}>
+      <form onSubmit={(event) => { void saveVersionAction(event) }}>
+        <div className="dialog-copy"><p>{versionDialog === 'branch' ? `„${trip.name}“ wird vollständig mit neuen IDs als Variante angelegt. Die bisherige Reise bleibt unverändert.` : `Es wird genau „${trip.name}“ samt Etappen, Zielen, Unterkünften, Länderinfos und Checkliste exportiert.`}</p>
+          <label className="story-field">Versionsnotiz / Commit-Message<input required maxLength={160} value={versionMessage} onChange={(event) => setVersionMessage(event.target.value)} placeholder="z. B. Koman-Fähre raus, mehr Durmitor" /></label>
+          {versionDialog === 'export' && <label className="story-consent"><input type="checkbox" checked={incrementVersion} onChange={(event) => setIncrementVersion(event.target.checked)} /><span>Versionsnummer vor Export erhöhen (v{(trip.version ?? 1) + (incrementVersion ? 1 : 0)})</span></label>}
+          {error && <p className="notice error" role="alert">{error}</p>}
+        </div>
+        <div className="dialog-actions"><button type="button" className="button secondary" disabled={busy} onClick={() => setVersionDialog(null)}>Abbrechen</button><button className="button primary" disabled={busy || !versionMessage.trim()}>{busy ? 'Wird verarbeitet …' : versionDialog === 'branch' ? 'Variante anlegen' : 'JSON herunterladen'}</button></div>
+      </form>
+    </Dialog>}
+    {deleting && trip && <Dialog title="Reise endgültig löschen?" onClose={() => { if (!busy) setDeleting(false) }} busy={busy}>
+      <div className="dialog-copy"><p>„{trip.name}“ mit allen Etappen, Zielen, Unterkünften, Buchungen, Länderinfos, Checklisten, GPX-Spuren und Story-Entwürfen endgültig löschen?</p><p>Nur diese Reise wird atomar entfernt. Andere Reisen und der Referenzkatalog bleiben erhalten. Ohne vorheriges JSON-Backup lässt sich der Vorgang nicht rückgängig machen.</p>
+        <label className="story-field">Notiz für Sicherungsdatei<input value={deleteMessage} maxLength={160} onChange={(event) => setDeleteMessage(event.target.value)} /></label>
+        {error && <p className="notice error" role="alert">{error}</p>}
+      </div>
+      <div className="dialog-actions"><button className="button secondary" disabled={busy} onClick={() => setDeleting(false)}>Abbrechen</button><button className="button danger" disabled={busy} onClick={() => { void deleteWithoutBackup() }}>Ohne Sicherung löschen</button><button className="button primary" disabled={busy} onClick={() => { void backupAndDelete() }}>{busy ? 'Sichert …' : '💾 Vor dem Löschen als JSON sichern & dann löschen'}</button></div>
+    </Dialog>}
   </div>
 }

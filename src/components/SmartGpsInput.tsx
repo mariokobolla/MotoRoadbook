@@ -1,5 +1,5 @@
 import { useId, useRef, useState } from 'react'
-import { parseCoordinateInput } from '../lib/gpsParse'
+import { coordinateInputError, parseCoordinateInput } from '../lib/gpsParse'
 import type { Coordinates } from '../lib/geo'
 
 export function SmartGpsInput({ onCoordinates, disabled = false, onValidityChange }: { onCoordinates: (coordinates: Coordinates) => void; disabled?: boolean; onValidityChange?: (valid: boolean) => void }) {
@@ -14,7 +14,7 @@ export function SmartGpsInput({ onCoordinates, disabled = false, onValidityChang
     field.current?.setCustomValidity(valid ? '' : 'Bitte gültige GPS-Koordinaten einfügen oder dieses Feld leeren.')
     onValidityChange?.(valid)
     if (!position) {
-      setError(value.trim() ? 'Keine gültigen Koordinaten erkannt. Bitte lat, lon mit Dezimalpunkt oder eine vollständige Google-Maps-URL verwenden.' : '')
+      setError(value.trim() ? coordinateInputError(value) : '')
       return
     }
     setError(''); onCoordinates(position)
@@ -31,7 +31,7 @@ export function SmartGpsInput({ onCoordinates, disabled = false, onValidityChang
   }
   return <div className="smart-gps">
     <label className="story-field">Smart GPS Paste<textarea ref={field} rows={2} value={input} disabled={disabled || reading} aria-describedby={hint} aria-invalid={!!error} placeholder="42.700098, 22.327012 oder Google-Maps-URL" onChange={(event) => apply(event.target.value)} /></label>
-    <p id={hint} className="page-hint">Breite zuerst, dann Länge; Komma, Semikolon, Leerzeichen oder neue Zeile als Trenner. Google-Maps-@-Werte bezeichnen den Kartenausschnitt, nicht zwingend den POI. Kurzlinks zuerst in Maps öffnen; keine automatische Online-Auflösung.</p>
+    <p id={hint} className="page-hint">Breite zuerst, dann Länge; Dezimalpunkt oder deutsches Dezimalkomma, Semikolon, Leerzeichen oder neue Zeile als Trenner. Google-Maps-@-Werte bezeichnen den Kartenausschnitt, nicht zwingend den POI. Kurzlinks zuerst in Maps öffnen; keine automatische Online-Auflösung.</p>
     <button className="button secondary small" type="button" disabled={disabled || reading} onClick={() => { void paste() }}>{reading ? 'Liest Zwischenablage …' : 'Aus Zwischenablage einfügen'}</button>
     {error && <p className="notice error" role="alert">{error}</p>}
     <p className="feedback" role="status">{message}</p>

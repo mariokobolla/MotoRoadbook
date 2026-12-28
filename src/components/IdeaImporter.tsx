@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Copy, Download, Sparkles } from 'lucide-react'
+import { ClipboardPaste, Copy, Download, Sparkles } from 'lucide-react'
 import { Dialog } from './Dialog'
 import { IDEA_MASTER_PROMPT, parseIdeaJson } from '../lib/ideaImport'
 import { mapsCheckUrl } from '../lib/geo'
@@ -21,6 +21,7 @@ export function IdeaImporter({ tripId, onClose, onImported, emergency = false, i
   const [consent, setConsent] = useState(false)
   const [busy, setBusy] = useState<'import' | 'generate' | null>(null)
   const [message, setMessage] = useState('')
+  const [clipboardError, setClipboardError] = useState('')
   const online = useOnlineStatus()
   const request = useRef<AbortController | null>(null)
   useEffect(() => () => request.current?.abort(), [])
@@ -34,6 +35,20 @@ export function IdeaImporter({ tripId, onClose, onImported, emergency = false, i
 
   async function copyPrompt() {
     try { await copyToClipboard(IDEA_MASTER_PROMPT); setMessage('Master-Prompt kopiert.') } catch (error) { setMessage(`Kopieren fehlgeschlagen: ${error instanceof Error ? error.message : String(error)}`) }
+  }
+  async function pasteJson() {
+    setMessage('')
+    setClipboardError('')
+    try {
+      if (!navigator.clipboard?.readText) throw new Error('Dieser Browser bietet keinen Zugriff auf die Zwischenablage. Bitte JSON manuell einfügen.')
+      const text = await navigator.clipboard.readText()
+      if (!text.trim()) throw new Error('Die Zwischenablage ist leer.')
+      setJson(text)
+      setConfirmed(false)
+      setMessage('JSON aus der Zwischenablage eingefügt. Vorschau und Daten bitte prüfen.')
+    } catch (error) {
+      setClipboardError(`Zwischenablage konnte nicht gelesen werden: ${error instanceof Error ? error.message : String(error)}. Manuelles Einfügen bleibt möglich.`)
+    }
   }
   async function generate() {
     if (!settings.key || !online || !consent) { setMessage('Für Gemini sind Internet, ein eigener API-Key und deine Zustimmung erforderlich.'); return }
@@ -66,10 +81,12 @@ export function IdeaImporter({ tripId, onClose, onImported, emergency = false, i
       <button className="button secondary" disabled={!online || !consent || !ideas.trim() || busy !== null} onClick={() => { void generate() }}><Sparkles size={17} aria-hidden="true" />{busy === 'generate' ? 'Strukturiert …' : 'Ideen mit Gemini strukturieren'}</button>
       {!online && <p className="feedback">Du bist offline. JSON einfügen, prüfen und importieren funktioniert trotzdem.</p>}
     </details> : <p className="page-hint">Optionaler Direktabruf: Eigenen Gemini-Key unter „Polarsteps-Story → Lokale Einstellungen“ hinterlegen. Ohne Key wird nichts an eine KI gesendet.</p>)}
-    <label className="story-field" htmlFor="idea-json">2. JSON-Ergebnis einfügen<textarea id="idea-json" rows={9} disabled={busy !== null} value={json} onChange={(event) => { setJson(event.target.value); setConfirmed(false); setMessage('') }} placeholder={emergency ? '{"format":"motoroadbook-emergency","version":1,"routepoints":[…],"stages":[…]}' : '```json\n[{"name":"…","category":"sight","lat":43.3,"lon":17.8,"stayMinutes":30,"description":"…"}]\n```'} /></label>
+    {!emergency && <button className="button primary clipboard-import-button" disabled={busy !== null} onClick={() => { void pasteJson() }}><ClipboardPaste size={20} aria-hidden="true" />📋 JSON aus Zwischenablage einfügen</button>}
+    <label className="story-field" htmlFor="idea-json">2. JSON-Ergebnis einfügen<textarea id="idea-json" rows={9} disabled={busy !== null} value={json} onChange={(event) => { setJson(event.target.value); setConfirmed(false); setMessage(''); setClipboardError('') }} placeholder={emergency ? '{"format":"motoroadbook-emergency","version":1,"routepoints":[…],"stages":[…]}' : '```json\n[{"name":"…","category":"sight","lat":43.3,"lon":17.8,"stayMinutes":30,"description":"…"}]\n```'} /></label>
     {preview.error && <p className="notice error" role="alert">{preview.error}</p>}
     {preview.points.length > 0 && <section className="import-preview" aria-label="Import-Vorschau"><h3>3. Vorschau · {preview.points.length} Ziele</h3><p className="page-hint">Jeden Ort per Maps-Check prüfen. Numerische Zeichenketten werden in Zahlen umgewandelt; ungültige Zeilen blockieren den gesamten Import.</p><div className="table-scroll"><table><thead><tr><th>Ziel / Kategorie</th><th>Koordinaten</th><th>Aufenthalt</th><th>Warum hier?</th><th>Prüfen</th></tr></thead><tbody>{preview.points.map((point, index) => <tr key={index}><td><strong>{point.name}</strong><small>{categoryLabels[point.category]}</small></td><td>{point.lat}, {point.lon}</td><td>{point.stayMinutes} Min.</td><td>{point.description}</td><td><a className="external-link" target="_blank" rel="noopener noreferrer" href={mapsCheckUrl(point)}>Maps-Check</a></td></tr>)}</tbody></table></div></section>}
     {preview.emergencyPackage && <section className="import-preview" aria-label="Etappen-Vorschau"><h3>{preview.emergencyPackage.stages.length} zusätzliche Etappen</h3><p>Neue Tag-Nummern beginnen nach der höchsten vorhandenen Nummer. Bestehende Etappen, Buchungen und Ziele bleiben erhalten; Reisezeitraum wird bei Bedarf erweitert. Unterkünfte bleiben offen.</p><ol>{preview.emergencyPackage.stages.map((stage, index) => <li key={index}><strong>{stage.date}: {stage.title}</strong> · {formatKm(stage.estimatedDistanceKm)} km · {stage.departureTime ?? 'Abfahrt offen'} · Ø {stage.averageSpeedKmh} km/h<p>Ziele: {stage.pointIndexes.map((pointIndex) => preview.points[pointIndex]!.name).join(' → ')}</p><p>{stage.notes}</p>{stages.some((existing) => existing.date === stage.date) && <p className="notice error">Datumsüberschneidung: Für diesen Tag existiert bereits eine Etappe. Nach dem Import manuell umplanen.</p>}</li>)}</ol><label className="story-consent"><input type="checkbox" checked={confirmed} disabled={busy !== null} onChange={(event) => setConfirmed(event.target.checked)} /><span>Ich habe Orte, Daten, Warnungen und Sperrungen eigenständig geprüft und möchte dieses ungeprüfte KI-Paket nur als zusätzliche Planung anhängen. Keine vorhandene Etappe ersetzen.</span></label></section>}
+    {clipboardError && <p className="notice error" role="alert">{clipboardError}</p>}
     <p className="feedback" role="status">{message}</p>
     <div className="dialog-actions"><button className="button secondary" disabled={busy === 'import'} onClick={onClose}>Abbrechen</button><button className="button primary" disabled={!preview.points.length || busy !== null || (emergency && !confirmed)} onClick={() => { void commit() }}><Download size={17} aria-hidden="true" />{busy === 'import' ? 'Importiert …' : emergency ? 'Ziele & zusätzliche Etappen atomar anhängen' : `${preview.points.length} Ziele importieren`}</button></div>
   </Dialog>

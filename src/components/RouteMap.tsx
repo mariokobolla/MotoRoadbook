@@ -1,28 +1,56 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { MapPin } from 'lucide-react'
-import { mapsCheckUrl, validCoordinates } from '../lib/geo'
+import { isRoutepointDimmed, mapsCheckUrl, validCoordinates, type Coordinates } from '../lib/geo'
 import { useOnlineStatus } from '../hooks/useOnlineStatus'
-import type { Accommodation, Routepoint, TrackPoint } from '../types/tour'
+import type { Accommodation, Routepoint, StreetRouteCache, TrackPoint } from '../types/tour'
 import type { GuardianPosition } from '../lib/tourGuardian'
 import OfflineRouteSvg from './OfflineRouteSvg'
 import { tileSources } from '../lib/mapTiles'
+import { streetLegKey } from '../lib/streetRouting'
 const noAccommodations: Accommodation[] = []
+const noCuts: string[] = []
+const dayColors = ['#b66b3c', '#326b9a', '#8a5e9c', '#4b8064', '#b08b2c', '#a34d4d']
 
-export default function RouteMap({ points, trackSegments, gpsPosition, accommodations = noAccommodations }: { points: Routepoint[]; trackSegments?: TrackPoint[][]; gpsPosition?: GuardianPosition; accommodations?: Accommodation[] }) {
+type InteractionMode = 'info' | 'tap' | 'draw'
+type PointAction = 'toggle' | 'park'
+
+export default function RouteMap({ points, allPoints, selectedPointIds, cutAfterPointIds = noCuts, streetRoutes, trackSegments, gpsPosition, accommodations = noAccommodations, interactionMode = 'info', onPointAction, onDrawPath, liveStatus, onUndoLast }: {
+  points: Routepoint[]
+  allPoints?: Routepoint[]
+  selectedPointIds?: string[]
+  cutAfterPointIds?: string[]
+  streetRoutes?: StreetRouteCache[]
+  trackSegments?: TrackPoint[][]
+  gpsPosition?: GuardianPosition
+  accommodations?: Accommodation[]
+  interactionMode?: InteractionMode
+  onPointAction?: (point: Routepoint, action: PointAction) => void
+  onDrawPath?: (path: Coordinates[]) => void
+  liveStatus?: string
+  onUndoLast?: () => void
+}) {
   const container = useRef<HTMLDivElement>(null)
   const map = useRef<L.Map | null>(null)
   const tiles = useRef<L.TileLayer | null>(null)
   const route = useRef<L.LayerGroup | null>(null)
+  const drawing = useRef<{ points: Coordinates[]; line: L.Polyline; pointerId: number } | null>(null)
+  const onDrawPathRef = useRef(onDrawPath)
+  const onPointActionRef = useRef(onPointAction)
   const gpsMarker = useRef<L.Marker | null>(null), gpsAccuracy = useRef<L.Circle | null>(null)
   const online = useOnlineStatus()
   const [tileError, setTileError] = useState(false)
   const [mode, setMode] = useState<'auto' | 'offline' | 'online'>('auto')
   const [tileSource, setTileSource] = useState<keyof typeof tileSources>('de')
   const sketch = mode === 'offline' || mode === 'auto' && (!online || tileError)
+  const visiblePoints = allPoints ?? points
+  const mappedPoints = useMemo(() => visiblePoints.filter((point) => validCoordinates(point)), [visiblePoints])
+  const chosenIds = useMemo(() => new Set(selectedPointIds ?? points.map((point) => point.id)), [selectedPointIds, points])
   const invalid = points.some((point) => !validCoordinates(point)) || !!trackSegments?.some((segment) => segment.some((point) => !validCoordinates(point)))
-  const hasPoints = points.length > 0 || accommodations.some((stay) => stay.lat !== undefined && stay.lon !== undefined) || !!trackSegments?.some((segment) => segment.length) || !!gpsPosition
+  const hasPoints = mappedPoints.length > 0 || accommodations.some((stay) => stay.lat !== undefined && stay.lon !== undefined) || !!trackSegments?.some((segment) => segment.length) || !!gpsPosition
+  useEffect(() => { onDrawPathRef.current = onDrawPath }, [onDrawPath])
+  useEffect(() => { onPointActionRef.current = onPointAction }, [onPointAction])
 
   useEffect(() => {
     if (!container.current || invalid || sketch) return
@@ -46,33 +74,72 @@ export default function RouteMap({ points, trackSegments, gpsPosition, accommoda
     const group = route.current
     if (!instance || !group || invalid) return
     group.clearLayers()
-    const coordinates: L.LatLngTuple[] = points.map((point) => [point.lat, point.lon])
+    const coordinates: L.LatLngTuple[] = []
     if (trackSegments?.length) {
       for (const segment of trackSegments) {
         const line: L.LatLngTuple[] = segment.map((point) => [point.lat, point.lon])
         L.polyline(line, { color: '#b66b3c', weight: 4, opacity: 0.85 }).addTo(group)
-        for (const point of line) coordinates.push(point)
+        coordinates.push(...line)
       }
-    } else if (coordinates.length > 1) L.polyline(coordinates, { color: '#b66b3c', weight: 4, opacity: 0.85 }).addTo(group)
-    points.forEach((point, index) => {
+    } else {
+      let day = 0
+      const routesByLeg = new Map((streetRoutes ?? []).map((route) => [streetLegKey(route.fromId, route.toId), route]))
+      for (let index = 1; index < points.length; index++) {
+        const previous = points[index - 1]!, current = points[index]!
+        if (cutAfterPointIds.includes(previous.id)) day++
+        const streetRoute = routesByLeg.get(streetLegKey(previous.id, current.id))
+        const line: L.LatLngTuple[] = streetRoute?.geometry.every(validCoordinates)
+          ? streetRoute.geometry.map((point) => [point.lat, point.lon])
+          : [[previous.lat, previous.lon], [current.lat, current.lon]]
+        L.polyline(line, { color: dayColors[day % dayColors.length], weight: 5, opacity: 0.88 }).addTo(group)
+        coordinates.push(...line)
+      }
+      if (points.length === 1) coordinates.push([points[0]!.lat, points[0]!.lon])
+    }
+    const chainIndexes = new Map<string, number>()
+    points.forEach((point, index) => { if (!chainIndexes.has(point.id)) chainIndexes.set(point.id, index + 1) })
+    mappedPoints.forEach((point) => {
+      const selected = chosenIds.has(point.id) && !isRoutepointDimmed(point, chosenIds)
+      const number = chainIndexes.get(point.id)
+      const dimmed = isRoutepointDimmed(point, chosenIds)
+      const markerClass = `route-number-icon ${dimmed ? 'route-point-dimmed' : ''} ${point.status === 'parked' ? 'route-point-parked' : ''}`
       const popup = document.createElement('div')
       popup.className = 'route-popup'
       const title = document.createElement('strong')
-      title.textContent = `${index + 1}. ${point.name}`
+      title.textContent = `${number ? `${number}. ` : ''}${point.name}`
       const description = document.createElement('p')
-      description.textContent = point.description
+      description.textContent = `Warum bin ich hier? ${point.description || 'Beschreibung noch offen.'}`
       const coordinatesText = document.createElement('p')
-      coordinatesText.textContent = `${point.lat}, ${point.lon} · ${point.stayMinutes} Min.`
+      coordinatesText.textContent = `${point.lat}, ${point.lon} · ${point.stayMinutes} Min.${point.status === 'parked' ? ' · Geparkt' : ''}`
       const link = document.createElement('a')
       link.href = mapsCheckUrl(point)
       link.target = '_blank'
       link.rel = 'noopener noreferrer'
       link.textContent = 'Google Maps · Maps-Check'
       popup.append(title, description, coordinatesText, link)
-      L.marker([point.lat, point.lon], {
-        title: `${index + 1}. ${point.name}`, alt: `${index + 1}. ${point.name}`,
-        icon: L.divIcon({ className: 'route-number-icon', html: `<span>${index + 1}</span>`, iconSize: [44, 44], iconAnchor: [22, 22] }),
-      }).bindPopup(popup).addTo(group)
+      const button = (label: string, action: PointAction) => {
+        const element = document.createElement('button')
+        element.type = 'button'
+        element.className = 'button secondary small'
+        element.textContent = label
+        element.addEventListener('click', () => onPointActionRef.current?.(point, action))
+        popup.append(element)
+      }
+      if (interactionMode === 'info') {
+        button(selected ? 'Aus Kette entfernen' : 'In Kette aufnehmen', 'toggle')
+        button(point.status === 'parked' ? 'Aktivieren' : 'Parken', 'park')
+      }
+      const marker = L.marker([point.lat, point.lon], {
+        title: `${number ? `${number}. ` : 'Nicht ausgewählt · '}${point.name}${dimmed ? ' · gedimmt' : ''}`,
+        alt: `${number ? `${number}. ` : ''}${point.name}${dimmed ? ' · geparkt oder nicht ausgewählt' : ''}`,
+        icon: L.divIcon({ className: markerClass, html: `<span>${number ?? '•'}</span>`, iconSize: [44, 44], iconAnchor: [22, 22] }),
+      })
+      if (interactionMode === 'info') marker.bindPopup(popup)
+      marker.on('click', () => {
+        if (interactionMode === 'tap') onPointActionRef.current?.(point, 'toggle')
+      })
+      marker.addTo(group)
+      coordinates.push([point.lat, point.lon])
     })
     for (const stay of accommodations) {
       if (stay.lat === undefined || stay.lon === undefined || !validCoordinates({ lat: stay.lat, lon: stay.lon })) continue
@@ -89,7 +156,58 @@ export default function RouteMap({ points, trackSegments, gpsPosition, accommoda
     }
     if (coordinates.length === 1) instance.setView(coordinates[0]!, 12, { animate: false })
     else if (coordinates.length > 1) instance.fitBounds(L.latLngBounds(coordinates), { padding: [35, 35], maxZoom: 13, animate: false })
-  }, [points, invalid, trackSegments, accommodations, sketch])
+  }, [points, mappedPoints, chosenIds, cutAfterPointIds, streetRoutes, invalid, trackSegments, accommodations, sketch, interactionMode])
+
+  useEffect(() => {
+    const instance = map.current
+    const element = container.current
+    if (!instance || !element || interactionMode !== 'draw') return
+    const position = (event: PointerEvent) => {
+      const rect = element.getBoundingClientRect()
+      return instance.containerPointToLatLng(L.point(event.clientX - rect.left, event.clientY - rect.top))
+    }
+    const start = (event: PointerEvent) => {
+      if (event.button !== 0) return
+      event.preventDefault()
+      const point = position(event)
+      const line = L.polyline([point], { color: '#174dba', weight: 5, dashArray: '8 7' }).addTo(instance)
+      drawing.current = { points: [{ lat: point.lat, lon: point.lng }], line, pointerId: event.pointerId }
+      instance.dragging.disable()
+      element.setPointerCapture(event.pointerId)
+    }
+    const move = (event: PointerEvent) => {
+      const current = drawing.current
+      if (!current || current.pointerId !== event.pointerId) return
+      const point = position(event)
+      const last = current.points[current.points.length - 1]!
+      if (instance.distance(L.latLng(last.lat, last.lon), point) < 150) return
+      current.points.push({ lat: point.lat, lon: point.lng })
+      current.line.addLatLng(point)
+    }
+    const finish = (event: PointerEvent) => {
+      const current = drawing.current
+      if (!current || current.pointerId !== event.pointerId) return
+      const point = position(event)
+      const last = current.points[current.points.length - 1]!
+      if (instance.distance(L.latLng(last.lat, last.lon), point) >= 20) {
+        current.points.push({ lat: point.lat, lon: point.lng })
+        current.line.addLatLng(point)
+      }
+      drawing.current = null
+      instance.dragging.enable()
+      current.line.remove()
+      if (current.points.length >= 2) onDrawPathRef.current?.(current.points)
+    }
+    element.addEventListener('pointerdown', start)
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', finish)
+    return () => {
+      element.removeEventListener('pointerdown', start)
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', finish)
+      if (drawing.current) { drawing.current.line.remove(); drawing.current = null; instance.dragging.enable() }
+    }
+  }, [interactionMode, sketch, invalid])
 
   useEffect(() => {
     const instance = map.current
@@ -128,7 +246,6 @@ export default function RouteMap({ points, trackSegments, gpsPosition, accommoda
     layer.addTo(instance)
     return () => {
       clearTimeout(loadingTimeout)
-      // Leaflet detaches its map listeners during the remove event, before off().
       layer.remove()
       layer.off()
       tiles.current = null
@@ -138,12 +255,13 @@ export default function RouteMap({ points, trackSegments, gpsPosition, accommoda
   return (
     <section className="route-map-panel" aria-label="Kartenübersicht">
       <div className="map-mode-controls"><label>Kartenmodus<select value={mode} onChange={(event) => setMode(event.target.value === 'offline' ? 'offline' : event.target.value === 'online' ? 'online' : 'auto')}><option value="auto">Automatisch</option><option value="offline">Offline-Skizze</option><option value="online">Online-Karte</option></select></label><label>Kartensprache<select value={tileSource} onChange={(event) => { setTileSource(event.target.value === 'local' ? 'local' : 'de'); setTileError(false) }}><option value="de">Deutsch (OSM.de)</option><option value="local">Lokal (OSM.org)</option></select></label></div>
-      {invalid ? <p className="notice error" role="alert">Karte nicht darstellbar: Ein Ziel hat ungültige GPS-Koordinaten. Bitte im Ziele-Pool korrigieren.</p> : <><div hidden={sketch}><div className="route-map" ref={container} role="region" aria-label="Interaktive Routenkarte" /></div>{sketch && <OfflineRouteSvg points={points} accommodations={accommodations} {...(trackSegments ? { trackSegments } : {})} {...(gpsPosition ? { gpsPosition } : {})} />}</>}
+      {invalid ? <p className="notice error" role="alert">Karte nicht darstellbar: Ein Ziel hat ungültige GPS-Koordinaten. Bitte im Ziele-Pool korrigieren.</p> : <><div hidden={sketch}><div className={`route-map ${interactionMode === 'draw' ? 'route-map-drawing' : ''}`} ref={container} role="region" aria-label="Interaktive Routenkarte" /></div>{sketch && <OfflineRouteSvg points={mappedPoints} routePoints={points} selectedPointIds={[...chosenIds]} cutAfterPointIds={cutAfterPointIds} {...(streetRoutes ? { streetRoutes } : {})} interactionMode={interactionMode} {...(onPointAction ? { onPointAction } : {})} {...(onDrawPath ? { onDrawPath } : {})} accommodations={accommodations} {...(trackSegments ? { trackSegments } : {})} {...(gpsPosition ? { gpsPosition } : {})} />}{mappedPoints.length < visiblePoints.length && <p className="feedback">Ziele ohne gültige GPS-Koordinaten wurden aus der Karte ausgelassen.</p>}</>}
+      {liveStatus && <div className="map-live-status" role="status"><span>{liveStatus}</span><button type="button" className="button secondary small" disabled={!onUndoLast} onClick={onUndoLast}>↩️ Letzten zurück</button></div>}
       <div className={`map-notice ${!online || tileError ? 'map-unavailable' : ''}`} role="status"><MapPin size={17} aria-hidden="true" /><p>Kartenkacheln nur online – Reihenfolge &amp; Koordinaten bleiben offline verfügbar{tileError && online ? '. Kartenkacheln konnten nicht geladen werden.' : ''}</p>
         {tileError && online && <button className="button secondary small" onClick={() => { setTileError(false); tiles.current?.redraw() }}>Kacheln erneut laden</button>}
       </div>
-      <p className="map-disclaimer">{trackSegments?.length ? 'Die Linie zeigt die importierte GPX-Geometrie, Marker zeigen die unabhängig geplanten Ziele. Abweichungen prüfen.' : 'Die Linie verbindet Ziele, nicht Straßen.'} Online-Kacheln: {tileSources[tileSource].host}. IP-Adresse und Kartenausschnitt werden an den gewählten Anbieter übertragen, auch beim Sprachwechsel. Deutsch (OSM.de) bevorzugt deutsche / lateinische Beschriftung, sofern vorhanden; Lokal (OSM.org) zeigt lokale Namen. In der Offline-Skizze keine Kachelabfrage, kein Offline-Kachel-Download.</p>
-      {gpsPosition && !invalid && <div className="guardian-map-location"><span>Blauer Punkt: eigener Standort · ±{Math.round(gpsPosition.accuracyMeters).toLocaleString('de-DE')} m</span><button className="button secondary small"       onClick={() => { if (sketch) container.current?.parentElement?.parentElement?.querySelector<SVGElement>('[data-gps]')?.focus(); else map.current?.setView([gpsPosition.lat, gpsPosition.lon], 13, { animate: false }) }}>Meinen Standort anzeigen</button></div>}
+      <p className="map-disclaimer">{trackSegments?.length ? 'Die Linie zeigt die importierte GPX-Geometrie, Marker zeigen die unabhängig geplanten Ziele. Abweichungen prüfen.' : streetRoutes?.length ? 'Berechnete Abschnitte folgen der gespeicherten Straßenroute; übrige Verbindungen sind gerade Schätzlinien.' : 'Die Linienfarbe unterscheidet die geplanten Tagesabschnitte; ohne Straßenrouting verbindet die Linie Ziele direkt.'} Online-Kacheln: {tileSources[tileSource].host}. IP-Adresse und Kartenausschnitt werden an den gewählten Anbieter übertragen, auch beim Sprachwechsel. In der Offline-Skizze keine Kachelabfrage, kein Offline-Kachel-Download.</p>
+      {gpsPosition && !invalid && <div className="guardian-map-location"><span>Blauer Punkt: eigener Standort · ±{Math.round(gpsPosition.accuracyMeters).toLocaleString('de-DE')} m</span><button className="button secondary small" onClick={() => { if (sketch) container.current?.parentElement?.parentElement?.querySelector<SVGElement>('[data-gps]')?.focus(); else map.current?.setView([gpsPosition.lat, gpsPosition.lon], 13, { animate: false }) }}>Meinen Standort anzeigen</button></div>}
     </section>
   )
 }

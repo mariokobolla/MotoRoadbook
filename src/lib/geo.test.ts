@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { estimatedRoadKm, haversineKm, mapsCheckUrl, nearestNeighbor } from './geo'
+import { estimatedRoadKm, haversineKm, isRoutepointDimmed, mapsCheckUrl, nearestNeighbor, sortPointsAlongCorridor } from './geo'
 import type { Routepoint } from '../types/tour'
 
 const point = (id: string, lon: number): Routepoint => ({ id, tripId: 'trip', name: id, category: 'other', lat: 0, lon, stayMinutes: 0, description: '', links: [] })
@@ -39,5 +39,16 @@ describe('nearest-neighbor pearl chain', () => {
     expect(() => nearestNeighbor(points, 'missing')).toThrow(/ausgewählte/)
     expect(() => nearestNeighbor(points, 'a', 'a')).toThrow(/verschiedene/)
     expect(() => nearestNeighbor([points[0]!, points[0]!])).toThrow(/einmal/)
+  })
+  it('sorts magnet-corridor matches in the drawn direction and leaves parked or unselected points dimmed', () => {
+    const route = [point('east', 2), point('outside', 2.2), point('west', 0), point('middle', 1)]
+    expect(sortPointsAlongCorridor(route, [{ lat: 0, lon: 0 }, { lat: 0, lon: 2 }], 10).map(({ id }) => id))
+      .toEqual(['west', 'middle', 'east'])
+    expect(sortPointsAlongCorridor(route, [{ lat: 0, lon: 2 }, { lat: 0, lon: 0 }], 10).map(({ id }) => id))
+      .toEqual(['east', 'middle', 'west'])
+    const active = point('active', 0), parked = { ...point('parked', 1), status: 'parked' as const }
+    expect(isRoutepointDimmed(active, new Set(['active']))).toBe(false)
+    expect(isRoutepointDimmed(active, new Set())).toBe(true)
+    expect(isRoutepointDimmed(parked, new Set(['parked']))).toBe(true)
   })
 })

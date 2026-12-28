@@ -1,5 +1,5 @@
 import type { Accommodation, Routepoint, Stage, Trip } from '../types/tour'
-import { previewDays } from './stageCutter'
+import { expandRoundtrip, previewDays } from './stageCutter'
 
 export function assertTripPlan(trip: Trip, stages: Stage[], points: Routepoint[], stays: Accommodation[]) {
   const pointIds = new Set(points.filter((point) => point.tripId === trip.id).map((point) => point.id))
@@ -19,7 +19,7 @@ export function assertTripPlan(trip: Trip, stages: Stage[], points: Routepoint[]
       if (!point) throw new Error('Eine Perlenkette verweist auf fehlende oder fremde Ziele.')
       return point
     })
-    previewDays(selected, plan.cutAfterPointIds, plan.options)
+    previewDays(expandRoundtrip(selected, !!plan.roundtripToStart), plan.cutAfterPointIds, plan.options, plan.streetRouting)
     if ((plan.startPointId && plan.startPointId !== plan.pointIds[0]) || (plan.endPointId && plan.endPointId !== plan.pointIds.at(-1)) || (plan.startPointId && plan.startPointId === plan.endPointId)) throw new Error('Ungültige Start-/Zielzuordnung in der Perlenkette.')
   }
 }
