@@ -100,12 +100,12 @@ export default function RouteMap({ points, allPoints, selectedPointIds, cutAfter
         L.polyline(line, partialTrack ? { color: '#667085', weight: 3, opacity: 0.7, dashArray: '6 8' } : { color: dayColors[day % dayColors.length], weight: 5, opacity: 0.88 }).addTo(group)
         coordinates.push(...line)
       }
-      for (const segment of trackSegments ?? []) {
-        const line: L.LatLngTuple[] = segment.map((point) => [point.lat, point.lon])
-        L.polyline(line, { color: '#b66b3c', weight: 4, opacity: 0.85 }).addTo(group)
-        coordinates.push(...line)
-      }
       if (points.length === 1) coordinates.push([points[0]!.lat, points[0]!.lon])
+    }
+    for (const segment of trackSegments ?? []) {
+      const line: L.LatLngTuple[] = segment.map((point) => [point.lat, point.lon])
+      L.polyline(line, { color: '#b66b3c', weight: 5, opacity: 0.9 }).addTo(group)
+      coordinates.push(...line)
     }
     const chainIndexes = new Map<string, number>()
     points.forEach((point, index) => { if (!chainIndexes.has(point.id)) chainIndexes.set(point.id, index + 1) })

@@ -86,6 +86,8 @@ describe('street routing', () => {
     expect(result.engine).toBe('osrm')
     expect(result.distanceKm).toBe(23.4)
     expect(result.note).toContain('ohne BRouter-Ortsvermeidung')
+    expect(result.note).toContain('HTTP 502')
+    expect(result.geometry).toEqual([{ lat: 47, lon: 13 }, { lat: 47.1, lon: 13.1 }])
     expect(fetcher).toHaveBeenCalledTimes(2)
   })
 
@@ -100,6 +102,7 @@ describe('street routing', () => {
     })
     const result = await routeStreetLeg({ lat: 47, lon: 13 }, { lat: 47.1, lon: 13.1 }, 'moto_curvy', noAvoid, { fetcher, timeoutMs: 1 })
     expect(result.engine).toBe('osrm')
+    expect(result.note).toContain('Zeitüberschreitung')
     expect(fetcher).toHaveBeenCalledTimes(2)
   })
 
@@ -122,6 +125,10 @@ describe('street routing', () => {
     const result = await routeStreetLeg({ lat: 47, lon: 13 }, { lat: 47.1, lon: 13.1 }, 'moto_curvy', noAvoid, { fetcher })
     expect(result.engine).toBe('brouter_builtin')
     expect(result.note).toContain('ohne Remote-Profil-Vermeidung')
+    expect(result.note).toContain('HTTP 400')
+    const postBody = new URLSearchParams(String(vi.mocked(fetcher).mock.calls[0]?.[1]?.body))
+    expect(postBody.get('lonlats')).toBe('13,47|13.1,47.1')
+    expect(new URL(String(vi.mocked(fetcher).mock.calls[1]?.[0])).searchParams.get('lonlats')).toBe('13,47|13.1,47.1')
     expect(String(vi.mocked(fetcher).mock.calls[1]?.[0])).toContain('profile=trekking')
   })
 

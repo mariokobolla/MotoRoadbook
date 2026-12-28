@@ -1,6 +1,85 @@
 import { expect, test } from '@playwright/test'
 import { resolve } from 'node:path'
 
+for (const engine of ['brouter', 'osrm'] as const) {
+  test(`shows a saved ${engine} stage route immediately on online and offline maps`, async ({ page }) => {
+    const errors: string[] = []
+    const geometry = [[18.0944, 42.6507], [17.6, 43.5], [17.815, 43.3373]]
+    const expected = geometry.map(([lon, lat]) => ({ lat, lon }))
+    page.on('pageerror', (error) => errors.push(error.message))
+    await page.route(/^https:\/\/tile\.openstreetmap\.(de|org)\//, (route) =>
+      route.fulfill({ path: resolve('public', 'icons', 'icon-192.png'), contentType: 'image/png' }))
+    await page.route('https://brouter.de/brouter**', (route) => {
+      expect(route.request().method()).toBe('POST')
+      const lonlats = new URLSearchParams(route.request().postData() ?? '').get('lonlats')
+      expect(lonlats).toMatch(/^1[78]\.\d+,4[23]\.\d+\|1[78]\.\d+,4[23]\.\d+$/)
+      return engine === 'osrm'
+        ? route.fulfill({ status: 502, body: 'unavailable' })
+        : route.fulfill({ json: { type: 'FeatureCollection', features: [{ type: 'Feature', geometry: { type: 'LineString', coordinates: geometry }, properties: {} }] } })
+    })
+    await page.route('https://router.project-osrm.org/route/v1/driving/**', (route) =>
+      route.fulfill({ json: { code: 'Ok', routes: [{ distance: 23_400, geometry: { type: 'LineString', coordinates: geometry } }] } }))
+
+    await page.goto('./')
+    await page.getByRole('navigation', { name: 'Mobile Hauptnavigation', exact: true }).getByRole('button', { name: 'Etappen', exact: true }).click()
+    const map = page.getByRole('region', { name: 'Kartenübersicht', exact: true })
+    const mode = map.getByRole('combobox', { name: 'Kartenmodus', exact: true })
+    await expect(map.locator('.leaflet-tile-loaded').first()).toBeVisible()
+    if (engine === 'osrm') await mode.selectOption('offline')
+    await page.getByRole('button', { name: '🛣️ Straßenroute für diesen Tag laden (BRouter)', exact: true }).click()
+    await expect(page.locator('.stored-track')).toContainText('Straßenroute für diesen Tag')
+    if (engine === 'osrm') await expect(page.getByRole('status').filter({ hasText: 'via OSRM berechnet' })).toContainText('HTTP 502')
+    const stored = await page.evaluate(() => new Promise<{ segments: { lat: number; lon: number }[][]; distanceKm: number }>((resolve, reject) => {
+      const request = indexedDB.open('MotoRoadbook')
+      request.onerror = () => reject(request.error)
+      request.onsuccess = () => {
+        const db = request.result
+        const stage = db.transaction('stages').objectStore('stages').get('stage-1')
+        stage.onerror = () => reject(stage.error)
+        stage.onsuccess = () => { resolve(stage.result.importedTrack); db.close() }
+      }
+    }))
+    expect(stored.segments).toHaveLength(3)
+    for (const segment of stored.segments) expect(segment).toEqual(expected)
+    if (engine === 'osrm') expect(stored.distanceKm).toBeCloseTo(70.2)
+
+    const assertOnlineTrack = async () => {
+      await expect.poll(() => map.locator('.leaflet-overlay-pane canvas').evaluateAll((canvases) => canvases.some((canvas) => {
+        const context = (canvas as HTMLCanvasElement).getContext('2d')
+        if (!context) return false
+        const pixels = context.getImageData(0, 0, context.canvas.width, context.canvas.height).data
+        for (let i = 0; i < pixels.length; i += 4) {
+          if (pixels[i] === 182 && pixels[i + 1] === 107 && pixels[i + 2] === 60 && pixels[i + 3]! >= 225) return true
+        }
+        return false
+      }))).toBe(true)
+      expect(await map.locator('.leaflet-overlay-pane').evaluate((pane) => Number(getComputedStyle(pane).zIndex))).toBeGreaterThan(
+        await map.locator('.leaflet-tile-pane').evaluate((pane) => Number(getComputedStyle(pane).zIndex)),
+      )
+    }
+    const assertOfflineTrack = async () => {
+      const lines = map.locator('.offline-route-svg polyline.sketch-route')
+      await expect(lines).toHaveCount(3)
+      await expect(lines.first()).toBeVisible()
+      await expect(lines.first()).toHaveAttribute('points', /.+,.+ .+,.+ .+,.+/)
+    }
+    if (engine === 'brouter') {
+      await assertOnlineTrack()
+      await mode.selectOption('offline')
+      await assertOfflineTrack()
+      await mode.selectOption('online')
+    } else {
+      await assertOfflineTrack()
+      await mode.selectOption('online')
+      await assertOnlineTrack()
+    }
+    await map.getByRole('combobox', { name: 'Kartensprache', exact: true }).selectOption('local')
+    await expect(map.locator('.leaflet-tile-loaded').first()).toHaveAttribute('src', /^https:\/\/tile\.openstreetmap\.org\//)
+    await assertOnlineTrack()
+    expect(errors).toEqual([])
+  })
+}
+
 test('defaults to German tiles, switches provider without resetting the map and keeps the sketch tile-free', async ({ page }) => {
   const errors: string[] = [], hosts: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))

@@ -224,22 +224,24 @@ export async function routeStreetLeg(from: Coordinates, to: Coordinates, profile
 
   const shouldTryBuiltin = !(postError instanceof RoutingRequestError) ||
     (postError.status !== undefined && postError.status >= 400 && postError.status < 500)
+  const firstError = postError instanceof Error ? postError.message : 'BRouter nicht erreichbar.'
   let builtinError: unknown
   if (shouldTryBuiltin) {
     try {
-      return await requestBrouterBuiltin(from, to, profile, options)
+      const result = await requestBrouterBuiltin(from, to, profile, options)
+      return { ...result, note: `${result.note} (Remote-Profil: ${firstError})` }
     } catch (error) {
       if (isAbort(error)) throw error
       builtinError = error
     }
   }
 
+  const builtinMessage = builtinError instanceof Error ? `; Standardprofil: ${builtinError.message}` : ''
   try {
-    return await requestOsrm(from, to, options)
+    const result = await requestOsrm(from, to, options)
+    return { ...result, note: `${result.note} (BRouter: ${firstError}${builtinMessage})` }
   } catch (error) {
     if (isAbort(error)) throw error
-    const firstError = postError instanceof Error ? postError.message : 'BRouter nicht erreichbar.'
-    const builtinMessage = builtinError instanceof Error ? ` BRouter-Standardprofil: ${builtinError.message}` : ''
     throw new Error(`BRouter und OSRM konnten keine Route berechnen. BRouter: ${firstError}${builtinMessage} OSRM: ${error instanceof Error ? error.message : String(error)}`, { cause: error })
   }
 }
