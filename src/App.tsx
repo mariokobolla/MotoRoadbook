@@ -131,7 +131,7 @@ export default function App() {
         <nav className="desktop-nav" aria-label="Hauptnavigation">{navigation.map(({ id, label, icon: Icon }) => <button key={id} onClick={() => navigate(id)} className={view === id ? 'active' : ''} aria-current={view === id ? 'page' : undefined}><Icon size={19} strokeWidth={1.8} aria-hidden="true" />{label}{view === id && <span className="nav-active-dot" />}</button>)}</nav>
         <div className="sidebar-bottom">
           <div className="local-card"><span className="local-icon"><HardDrive size={19} aria-hidden="true" /></span><strong>Abenteuer ohne Empfang.</strong><p>Deine Pläne bleiben bei dir.<br />Ohne Konto. Ohne Cloud.</p><span className="local-check"><Check size={13} aria-hidden="true" />Auf diesem Gerät gespeichert</span></div>
-          <div className="sidebar-footer"><span>MotoRoadbook <span className="version">v0.1</span></span><button className="icon-button" onClick={() => setDark(!dark)} aria-label={dark ? 'Helles Design aktivieren' : 'Dunkles Design aktivieren'}>{dark ? <Sun size={18} /> : <Moon size={18} />}</button></div>
+          <div className="sidebar-footer"><span title={`${__BUILD_DATE__} · ${__COMMIT_HASH__}`}>MotoRoadbook <span className="version">v{__APP_VERSION__}</span></span><button className="icon-button" onClick={() => setDark(!dark)} aria-label={dark ? 'Helles Design aktivieren' : 'Dunkles Design aktivieren'}>{dark ? <Sun size={18} /> : <Moon size={18} />}</button></div>
         </div>
       </aside>
       <div className="workspace">
