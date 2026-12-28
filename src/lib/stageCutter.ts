@@ -118,7 +118,7 @@ export function automaticCuts(points: Routepoint[], options: StageCuttingOptions
   for (let index = 1; index < points.length; index++) {
     const candidate = summarize(points, from, index + 1, 1, options, routing)
     const overLimit = options.mode === 'distance' ? candidate.distanceKm > options.maxKm : candidate.drivingMinutes > options.maxDrivingMinutes
-    if (overLimit || candidate.daylightBufferMinutes < options.sunsetBufferMinutes) {
+    if (index > 1 && (overLimit || candidate.daylightBufferMinutes < options.sunsetBufferMinutes)) {
       cuts.push(points[index - 1]!.id)
       from = index
     }

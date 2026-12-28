@@ -294,6 +294,7 @@ export function PearlChain({ trip, points, stages, onPlan, gpsPosition }: { trip
             const legSettings = previous ? getStreetLegSettings(streetRouting, previous.id, point.id) : undefined
             const legOverride = previous ? streetRouting.legOverrides[streetLegKey(previous.id, point.id)] : undefined
             const cut = plan.cutAfterPointIds.includes(point.id)
+            const cutDayNumber = displayOrdered.slice(0, index + 1).filter((item) => plan.cutAfterPointIds.includes(item.id)).length
             const isReturn = point.id.endsWith('::roundtrip')
             const dimmed = isRoutepointDimmed(point, new Set(plan.pointIds))
             return <li key={`${point.id}-${index}`} className={dimmed ? 'pearl-point-dimmed' : ''}>
@@ -305,11 +306,12 @@ export function PearlChain({ trip, points, stages, onPlan, gpsPosition }: { trip
                   <button type="button" className="icon-button" disabled={!canMove(index, index - 1)} aria-label={`${point.name} nach oben`} onClick={() => move(index, index - 1)}><ArrowUp size={17} /></button>
                   <button type="button" className="icon-button" disabled={!canMove(index, index + 1)} aria-label={`${point.name} nach unten`} onClick={() => move(index, index + 1)}><ArrowDown size={17} /></button>
                   <button type="button" className="button secondary small" onClick={() => { void mapAction(point, 'park') }}>{point.status === 'parked' ? 'Aktivieren' : 'Parken'}</button>
-                  {index < displayOrdered.length - 1 && <button type="button" className={`button secondary small cut-compact ${cut ? 'is-cut' : ''}`} aria-pressed={cut} aria-label={`Schnitt ${point.name}`} onClick={() => update({ ...plan, cutAfterPointIds: cut ? plan.cutAfterPointIds.filter((id) => id !== point.id) : [...plan.cutAfterPointIds, point.id] }, 'Schnittmarke geändert.')}>✂️</button>}
+                  {index < displayOrdered.length - 1 && <button type="button" className={`button secondary small cut-compact ${cut ? 'is-cut' : ''}`} disabled={index === 0} title={index === 0 ? 'Am Startpunkt kann kein Tag enden' : undefined} aria-pressed={cut} aria-label={index === 0 ? 'Am Startpunkt kann kein Tag enden' : cut ? `Schnitt nach ${point.name} entfernen` : `Hier neuen Tag schneiden nach ${point.name}`} onClick={() => update({ ...plan, cutAfterPointIds: cut ? plan.cutAfterPointIds.filter((id) => id !== point.id) : [...plan.cutAfterPointIds, point.id] }, 'Schnittmarke geändert.')}><Scissors size={15} aria-hidden="true" /></button>}
                 </div>}
               </div>
               {(!compact || expandedId === point.id) && <div className="pearl-point-details"><small>lat {point.lat}, lon {point.lon} · {point.stayMinutes} Min. Aufenthalt</small>{validCoordinates(point) && <a className="external-link" target="_blank" rel="noopener noreferrer" href={mapsCheckUrl(point)}>Maps-Check</a>}{!isReturn && <PositionAdjustButton point={point} />}</div>}
-              {!compact && index < displayOrdered.length - 1 && <button className={`cut-button ${cut ? 'is-cut' : ''}`} aria-pressed={cut} aria-label={cut ? `Schnitt nach ${point.name} entfernen` : `Hier neuen Tag schneiden nach ${point.name}`} onClick={() => update({ ...plan, cutAfterPointIds: cut ? plan.cutAfterPointIds.filter((id) => id !== point.id) : [...plan.cutAfterPointIds, point.id] }, 'Manuelle Schnittmarken geändert.')}><Scissors size={15} aria-hidden="true" />{cut ? 'Tag endet hier · Schnitt entfernen' : 'Hier neuen Tag schneiden'}</button>}
+              {!compact && index < displayOrdered.length - 1 && <button type="button" className={`cut-button ${cut ? 'is-cut' : ''}`} disabled={index === 0} title={index === 0 ? 'Am Startpunkt kann kein Tag enden' : undefined} aria-pressed={cut} aria-label={index === 0 ? 'Am Startpunkt kann kein Tag enden' : cut ? `Schnitt nach ${point.name} entfernen` : `Hier neuen Tag schneiden nach ${point.name}`} onClick={() => update({ ...plan, cutAfterPointIds: cut ? plan.cutAfterPointIds.filter((id) => id !== point.id) : [...plan.cutAfterPointIds, point.id] }, 'Manuelle Schnittmarken geändert.')}><Scissors size={15} aria-hidden="true" />{cut ? 'Tag endet hier · Schnitt entfernen' : 'Hier neuen Tag schneiden'}</button>}
+              {cut && <button type="button" className={`pearl-day-cut-bar sketch-day-${(cutDayNumber - 1) % 6}`} aria-label={`Ende Tag ${cutDayNumber} · Start Tag ${cutDayNumber + 1}; Schnitt entfernen`} onClick={() => update({ ...plan, cutAfterPointIds: plan.cutAfterPointIds.filter((id) => id !== point.id) }, 'Schnittmarke entfernt.')}>Ende Tag {cutDayNumber} · Start Tag {cutDayNumber + 1}</button>}
             </li>
           })}</ol>
         </section>
@@ -328,7 +330,7 @@ export function PearlChain({ trip, points, stages, onPlan, gpsPosition }: { trip
         {preview.error && <p className="notice error" role="alert">{preview.error}</p>}
         <button type="button" className="button secondary" disabled={!ordered.length || !!preview.error} onClick={cutAutomatically}><Scissors size={17} aria-hidden="true" />Automatisch in Tage schneiden</button>
         <p className="page-hint">Luftlinie × 1,35 ist nur eine grobe Straßen-Schätzung. Mehr Zwischenpunkte verbessern die Planung; Gebirge, Wasser und unpassierbare Grenzen werden nicht erkannt. Eine zu lange Einzelverbindung kann nicht geteilt werden: weitere Zwischenziele ergänzen.</p>
-        <p className="page-hint">Ein Schnitt beendet den Tag am vorherigen Punkt. Die Verbindung zum nächsten Punkt zählt zum Folgetag. Der Grenzpunkt wird zur Start-Unterkunft des Folgetags, sein Aufenthalt jedoch nur einmal gezählt. Deshalb kann Tag 1 bei einem Schnitt direkt nach dem Start 0 km haben. Echte Unterkunftswege fehlen in der Schätzung.</p>
+        <p className="page-hint">Ein Schnitt beendet den jeweiligen Tag an diesem Ziel. Die Strecke zum nächsten Ziel startet am Folgetag.</p>
         <div className="day-preview-grid" aria-label="Vorschau der Tagesetappen">{preview.days.map((day) => {
           const sunsetMinute = timeMinutes(plan.options.sunsetTime) ?? 1080
           const arrivalClass = day.arrivalMinutes <= 1080 && day.arrivalMinutes < sunsetMinute ? 'arrival-on-time' : day.arrivalMinutes < sunsetMinute ? 'arrival-late' : 'arrival-after-sunset'

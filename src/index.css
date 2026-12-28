@@ -424,8 +424,13 @@ textarea { background: var(--surface-soft); border: 1px solid var(--line); borde
 .pearl-point-copy small { display: block; font-size: 0.625rem; color: var(--muted); margin-top: 5px; line-height: 1.8; }
 .pearl-move { display: flex; flex-direction: column; }
 .pearl-leg { font-size: 0.625rem; color: var(--muted); padding: 12px 0; border-top: 1px dashed var(--line); }
-.cut-button { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 44px; margin: 7px 0; padding: 8px; font-size: 0.6875rem; color: var(--muted); border: 1px dashed var(--line); border-radius: 6px; }
-.cut-button:hover, .cut-button.is-cut { background: var(--green-soft); color: var(--green); border-color: var(--green); }
+.cut-button { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 44px; margin: 7px 0; padding: 8px; font-size: 0.6875rem; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; background: transparent; }
+.cut-button:hover:not(:disabled) { background: var(--green-soft); color: var(--text); border-color: var(--green); }
+.cut-button.is-cut, .cut-compact.is-cut { background: #174c27; color: #fff; border-color: #174c27; }
+.cut-button.is-cut:hover, .cut-compact.is-cut:hover { background: #103b1d; border-color: #103b1d; color: #fff; }
+.cut-button:focus-visible, .cut-compact:focus-visible, .pearl-day-cut-bar:focus-visible { outline: 3px solid var(--green); outline-offset: 3px; }
+:root[data-theme="dark"] .cut-button.is-cut, :root[data-theme="dark"] .cut-compact.is-cut { background: #267a43; border-color: #267a43; color: #fff; }
+:root[data-theme="dark"] .cut-button.is-cut:hover, :root[data-theme="dark"] .cut-compact.is-cut:hover { background: #329653; border-color: #329653; color: #fff; }
 .cutter-panel { margin-top: 22px; }
 .cutter-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
 .cutter-panel > .page-hint { margin-block: 18px; }
@@ -778,11 +783,12 @@ input[type="file"]::file-selector-button { background: var(--green-soft); color:
 .pearl-quick-actions { display: flex; align-items: center; gap: 4px; }
 .pearl-stay-quick { display: flex; gap: 2px; }
 .pearl-stay-quick .button, .pearl-quick-actions > .button { min-height: 32px; padding: 4px 6px; font-size: .625rem; }
+.cut-compact { border: 1px solid var(--line); }
+.cut-compact:not(.is-cut) { background: transparent; color: var(--muted); border-color: var(--line); }
 .pearl-point-details { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 5px 0 8px 38px; }
 .pearl-point-details small { color: var(--muted); font-size: .625rem; }
 .pearl-point-dimmed .pearl-name-button, .pearl-point-dimmed .pearl-number { color: var(--muted); opacity: .58; }
 .pearl-leg { border-top: 1px dashed var(--line); }
-.cut-compact.is-cut { color: var(--orange); border-color: var(--orange); }
 .day-preview.arrival-on-time { border-left: 5px solid #38834f; }
 .day-preview.arrival-late { border-left: 5px solid #c39428; }
 .day-preview.arrival-after-sunset { border-left: 5px solid #b64236; }
@@ -792,6 +798,13 @@ input[type="file"]::file-selector-button { background: var(--green-soft); color:
 .sketch-day-3 { stroke: #4b8064; }
 .sketch-day-4 { stroke: #b08b2c; }
 .sketch-day-5 { stroke: #a34d4d; }
+.day-cut-bar { display: block; width: 100%; margin-top: 7px; padding: 5px 9px; border: 0; border-top: 3px solid currentColor; background: var(--surface-soft); color: var(--text); font-size: .6875rem; font-weight: 700; text-align: center; }
+.sketch-day-0.day-cut-bar { border-top-color: #b66b3c; }
+.sketch-day-1.day-cut-bar { border-top-color: #326b9a; }
+.sketch-day-2.day-cut-bar { border-top-color: #8a5e9c; }
+.sketch-day-3.day-cut-bar { border-top-color: #4b8064; }
+.sketch-day-4.day-cut-bar { border-top-color: #b08b2c; }
+.sketch-day-5.day-cut-bar { border-top-color: #a34d4d; }
 .sketch-point-dimmed { opacity: .4; filter: grayscale(1); }
 .offline-route-drawing { touch-action: none; cursor: crosshair; }
 .sketch-drawing-line { fill: none; stroke: #174dba; stroke-width: 5; stroke-dasharray: 8 7; pointer-events: none; vector-effect: non-scaling-stroke; }

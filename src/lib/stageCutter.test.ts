@@ -47,8 +47,8 @@ describe('day cutter', () => {
   it('uses stays for daylight cuts, honors exact requested buffer and always warns below 30 minutes', () => {
     const pauses = [point('a', 0, 30), point('b', 0, 30), point('c', 0, 30)]
     const late = { ...options, departureTime: '17:00', sunsetTime: '18:00' }
-    expect(automaticCuts(pauses, late)).toEqual(['a', 'b'])
-    expect(previewDays(pauses, ['a', 'b'], late).every((day) => day.daylightBufferMinutes === 30 && !day.warnings.length)).toBe(true)
+    expect(automaticCuts(pauses, late)).toEqual(['b'])
+    expect(previewDays(pauses, ['b'], late).map((day) => day.daylightBufferMinutes)).toEqual([0, 30])
     const short = previewDays([point('a', 0, 31)], [], { ...late, sunsetBufferMinutes: 0 })[0]!
     expect(short.daylightBufferMinutes).toBe(29)
     expect(short.warnings).toContain('Weniger als 30 Minuten Tageslicht-Puffer!')
@@ -57,12 +57,14 @@ describe('day cutter', () => {
   it('preserves impossible long legs with explicit warnings instead of dropping points or looping', () => {
     const opts = { ...options, maxKm: legKm / 2 }
     const cuts = automaticCuts(points, opts)
-    expect(cuts).toEqual(['a', 'b'])
+    expect(cuts).toEqual(['b'])
     const days = previewDays(points, cuts, opts)
-    expect(days).toHaveLength(3)
+    expect(days).toHaveLength(2)
     expect(days.flatMap((day) => day.points.map((item) => item.id))).toEqual(['a', 'b', 'c'])
+    expect(days[0]?.warnings).toContain('Kilometer-Richtwert überschritten.')
     expect(days[1]?.warnings).toContain('Kilometer-Richtwert überschritten.')
-    expect(days[2]?.warnings).toContain('Kilometer-Richtwert überschritten.')
+    expect(automaticCuts(points.slice(0, 2), opts)).toEqual([])
+    expect(previewDays(points.slice(0, 2), [], opts)[0]?.warnings).toContain('Kilometer-Richtwert überschritten.')
     const night = previewDays([point('night', 0, 300)], [], { ...options, departureTime: '20:00', sunsetTime: '21:00' })[0]!
     expect(night.arrivalMinutes).toBe(1500)
     expect(night.warnings).toContain('Ankunft bei oder nach Sonnenuntergang!')
