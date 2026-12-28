@@ -1,4 +1,4 @@
-import type { Accommodation, ChecklistItem, CountryInfo, ImportedTrack, PearlChainPlan, PearlChainStreetRouting, PolarstepsDraft, Routepoint, Stage, StageCuttingOptions, StreetRouteCache, StreetRoutingAvoidOptions, StreetRoutingProfileId, TravelerProfile, Trip } from '../types/tour'
+import type { Accommodation, ChecklistItem, CountryInfo, ImportedTrack, PearlChainPlan, PearlChainStreetRouting, PolarstepsDraft, ResearchNote, ResearchNoteTag, Routepoint, Stage, StageCuttingOptions, StreetRouteCache, StreetRoutingAvoidOptions, StreetRoutingProfileId, TravelerProfile, Trip } from '../types/tour'
 import { validCoordinates, trackDistanceKm } from './geo'
 import { optionalHttpUrl, parseIdeaValues } from './ideaImport'
 import { addCalendarDays, validateCuttingOptions } from './stageCutter'
@@ -217,6 +217,35 @@ export function parseTravelerProfile(value: unknown): TravelerProfile {
   return { greeting: textValue(row.greeting, 'Begrüßung'), farewell: textValue(row.farewell, 'Verabschiedung'), ridersAndBikes: textValue(row.ridersAndBikes, 'Fahrer & Bikes', true) }
 }
 
+export function parseResearchNote(value: unknown): ResearchNote {
+  const row = object(value, 'Recherche-Notiz')
+  const result: ResearchNote = {
+    id: textValue(row.id, 'Notiz-ID', true),
+    title: textValue(row.title, 'Notiz-Titel', true),
+    tag: choice(row.tag, ['route', 'accommodation', 'ferry', 'culture', 'region', 'tech', 'other'] satisfies ResearchNoteTag[], 'Notiz-Thema'),
+    content: textValue(row.content, 'Notiz-Inhalt'),
+    createdAt: timestamp(row.createdAt, 'Notiz-Erstellzeit'),
+    updatedAt: timestamp(row.updatedAt, 'Notiz-Änderungszeit'),
+  }
+  if (row.countryCodes !== undefined) result.countryCodes = strings(row.countryCodes, 'Notiz-Länder')
+  if (row.linkedPointIds !== undefined) result.linkedPointIds = strings(row.linkedPointIds, 'Verknüpfte Ziele')
+  if (row.showOnMap !== undefined) {
+    if (typeof row.showOnMap !== 'boolean') throw new Error('Notiz-Kartenanzeige muss true oder false sein.')
+    result.showOnMap = row.showOnMap
+  }
+  if (row.region !== undefined) {
+    const region = object(row.region, 'Notiz-Region')
+    const lat = numberValue(region.lat, 'Regions-lat'), lon = numberValue(region.lon, 'Regions-lon')
+    coordinates(lat, lon)
+    const radiusKm = numberValue(region.radiusKm, 'Regionsradius', 0)
+    if (radiusKm <= 0) throw new Error('Regionsradius muss größer als 0 km sein.')
+    result.region = { lat, lon, radiusKm }
+    if (region.label !== undefined) result.region.label = textValue(region.label, 'Regionsbezeichnung')
+  }
+  if (row.sourceUrl !== undefined) result.sourceUrl = checkUrl(textValue(row.sourceUrl, 'Notiz-Quelllink'), 'Notiz-Quelllink')
+  return result
+}
+
 export function parseTrip(value: unknown): Trip {
   const row = object(value, 'Reise')
   const result: Trip = {
@@ -255,6 +284,10 @@ export function parseTrip(value: unknown): Trip {
   if (row.prologDraft !== undefined) {
     const draft = object(row.prologDraft, 'Prolog-Entwurf')
     result.prologDraft = { title: textValue(draft.title, 'Prolog-Titel'), text: textValue(draft.text, 'Prolog-Text') }
+  }
+  if (row.researchNotes !== undefined) {
+    result.researchNotes = list(row.researchNotes, 'Recherche-Notizen').map(parseResearchNote)
+    if (new Set(result.researchNotes.map((note) => note.id)).size !== result.researchNotes.length) throw new Error('Recherche-Notizen enthalten doppelte IDs.')
   }
   return result
 }

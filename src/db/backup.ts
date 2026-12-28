@@ -271,6 +271,11 @@ export function remapTripFileIds(input: RoadbookTripFile, newTripId = crypto.ran
   const pointIds = (values: string[]) => values.map((value) => idMap.get(value) ?? value)
   const trip: Trip = { ...file.data.trip, id: newTripId }
   if (trip.journalEntries) trip.journalEntries = trip.journalEntries.map((entry) => ({ ...entry, id: crypto.randomUUID() }))
+  if (trip.researchNotes) trip.researchNotes = trip.researchNotes.map((note) => ({
+    ...note,
+    id: crypto.randomUUID(),
+    ...(note.linkedPointIds ? { linkedPointIds: pointIds(note.linkedPointIds) } : {}),
+  }))
   if (trip.pearlChain) {
     const chain: PearlChainPlan = {
       ...trip.pearlChain,

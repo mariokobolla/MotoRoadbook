@@ -1,22 +1,28 @@
 import { useId, useState, type PointerEvent } from 'react'
-import type { Accommodation, Routepoint, StreetRouteCache, TrackPoint } from '../types/tour'
+import type { Accommodation, ResearchNote, Routepoint, StreetRouteCache, TrackPoint } from '../types/tour'
 import type { GuardianPosition } from '../lib/tourGuardian'
 import { createOfflineProjection } from '../lib/offlineProjection'
 import { mapsCheckUrl, stageAccommodationConnections, validCoordinates, type Coordinates } from '../lib/geo'
 import { formatKm } from '../lib/format'
 import { streetLegKey } from '../lib/streetRouting'
+import { getResearchNoteRegion, researchRegionExtent } from '../lib/researchRegion'
 
-export default function OfflineRouteSvg({ points, routePoints = points, selectedPointIds, cutAfterPointIds = [], streetRoutes = [], accommodations = [], startAccommodationId, endAccommodationId, trackSegments = [], partialTrack = false, gpsPosition, interactionMode = 'info', onPointAction, onDrawPath }: {
+export default function OfflineRouteSvg({ points, routePoints = points, selectedPointIds, cutAfterPointIds = [], streetRoutes = [], accommodations = [], startAccommodationId, endAccommodationId, trackSegments = [], partialTrack = false, gpsPosition, interactionMode = 'info', onPointAction, onDrawPath, researchNotes = [], researchPoints = points, showResearchRegions = true, onOpenResearchNote }: {
   points: Routepoint[]; routePoints?: Routepoint[]; selectedPointIds?: string[]; cutAfterPointIds?: string[]; streetRoutes?: StreetRouteCache[]; accommodations?: Accommodation[]; trackSegments?: TrackPoint[][]; gpsPosition?: GuardianPosition
   startAccommodationId?: string; endAccommodationId?: string; partialTrack?: boolean
   interactionMode?: 'info' | 'tap' | 'draw'; onPointAction?: (point: Routepoint, action: 'toggle' | 'park') => void; onDrawPath?: (path: { lat: number; lon: number }[]) => void
+  researchNotes?: ResearchNote[]; researchPoints?: Routepoint[]; showResearchRegions?: boolean; onOpenResearchNote?: (note: ResearchNote) => void
 }) {
   const titleId = useId()
   const [infoPointId, setInfoPointId] = useState('')
   const [drawingPixels, setDrawingPixels] = useState<{ x: number; y: number }[]>([])
   const [drawing, setDrawing] = useState(false)
   const stays = accommodations.flatMap((stay) => stay.lat !== undefined && stay.lon !== undefined && validCoordinates({ lat: stay.lat, lon: stay.lon }) ? [{ ...stay, lat: stay.lat, lon: stay.lon }] : [])
-  const coordinates = [...points, ...stays, ...trackSegments.flat(), ...streetRoutes.flatMap((route) => route.geometry), ...(gpsPosition ? [gpsPosition] : [])]
+  const regions = showResearchRegions ? researchNotes.flatMap((note) => {
+    const region = getResearchNoteRegion(note, researchPoints)
+    return region ? [{ note, region }] : []
+  }) : []
+  const coordinates = [...points, ...stays, ...trackSegments.flat(), ...streetRoutes.flatMap((route) => route.geometry), ...(gpsPosition ? [gpsPosition] : []), ...regions.flatMap(({ region }) => researchRegionExtent(region))]
   if (!coordinates.length) return <p className="empty-state">Noch keine GPS-Koordinaten für eine Offline-Skizze vorhanden.</p>
   const projection = createOfflineProjection(coordinates)
   const line = (positions: readonly Coordinates[]) => positions.map((point) => { const p = projection.project(point); return `${p.x},${p.y}` }).join(' ')
@@ -62,8 +68,18 @@ export default function OfflineRouteSvg({ points, routePoints = points, selected
         setDrawing(false); setDrawingPixels([])
         if (path.length > 1) onDrawPath?.(path.map(inverse))
       }}>
-      <title id={titleId}>Offline-Streckenskizze mit Zielen, Unterkünften und GPS</title>
+      <title id={titleId}>Offline-Streckenskizze mit Zielen, Unterkünften, Recherche-Regionen und GPS</title>
       <rect width="800" height="480" rx="12" className="sketch-background" />
+      {regions.map(({ note, region }) => {
+        const p = projection.project(region)
+        const label = region.label?.trim() || note.title
+        return <g key={note.id} className="sketch-research-region" role="button" tabIndex={0} aria-label={`Recherche-Notiz öffnen: ${label}`} onClick={(event) => { event.stopPropagation(); onOpenResearchNote?.(note) }} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); onOpenResearchNote?.(note) } }}>
+          <title>{`📄 ${label} · Umkreis ${region.radiusKm} km · Notiz öffnen`}</title>
+          <circle cx={p.x} cy={p.y} r={Math.max(3, region.radiusKm * projection.pixelsPerKm)} />
+          <rect x={p.x - 56} y={p.y - 17} width="112" height="34" rx="12" />
+          <text x={p.x} y={p.y + 5} textAnchor="middle">📄 {label.length > 15 ? `${label.slice(0, 14)}…` : label}</text>
+        </g>
+      })}
       {routeLines()}
       {(!trackSegments.length || partialTrack) && stageAccommodationConnections(stays.find((stay) => stay.id === startAccommodationId), routePoints, stays.find((stay) => stay.id === endAccommodationId)).map((connection, index) => <polyline key={index} points={line(connection)} className="sketch-stay-connection" />)}
       {stays.map((stay) => { const p = projection.project(stay); const role = stay.id === startAccommodationId && stay.id === endAccommodationId ? 'Start / Ziel' : stay.id === startAccommodationId ? 'Start' : stay.id === endAccommodationId ? 'Ziel' : 'Unterkunft'; return <a key={stay.id} href={mapsCheckUrl(stay)} target="_blank" rel="noopener noreferrer" aria-label={`${role}: ${stay.name} · Maps-Check`}><g transform={`translate(${p.x},${p.y})`} className={`sketch-stay ${role === 'Start' ? 'sketch-stay-start' : role === 'Ziel' ? 'sketch-stay-end' : ''}`}><title>{`${role}: ${stay.name} · ${stay.lat}, ${stay.lon}`}</title><rect x="-18" y="-18" width="36" height="36" rx="5" /><text textAnchor="middle" dy="6">H</text></g></a> })}

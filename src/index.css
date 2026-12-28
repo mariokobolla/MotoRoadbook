@@ -747,6 +747,46 @@ input[type="file"]::file-selector-button { background: var(--green-soft); color:
 .mobile-map-expand { display: none; }
 .pool-card-parked { opacity: .68; filter: grayscale(.8); }
 .route-map-panel { position: relative; }
+.map-region-toggle { position: absolute; z-index: 600; top: 10px; right: 10px; }
+.route-map .research-region-marker { background: transparent; border: 0; }
+.research-region-marker span { display: inline-flex; align-items: center; min-height: 44px; max-width: 220px; padding: 5px 10px; overflow: hidden; border: 1px solid color-mix(in srgb, var(--orange) 65%, white); border-radius: 999px; background: color-mix(in srgb, var(--surface) 92%, transparent); color: var(--text); box-shadow: 0 1px 5px #0004; font: 600 .6875rem var(--font-sans); white-space: nowrap; text-overflow: ellipsis; cursor: pointer; }
+.offline-route-svg .sketch-research-region { cursor: pointer; }
+.offline-route-svg .sketch-research-region circle { fill: color-mix(in srgb, var(--orange) 7%, transparent); stroke: color-mix(in srgb, var(--orange) 55%, transparent); stroke-width: 2; stroke-dasharray: 8 8; }
+.offline-route-svg .sketch-research-region rect { fill: color-mix(in srgb, var(--surface) 92%, transparent); stroke: color-mix(in srgb, var(--orange) 65%, white); }
+.offline-route-svg .sketch-research-region text { fill: var(--text); font: 600 12px var(--font-sans); pointer-events: none; }
+.offline-route-svg .sketch-research-region:focus circle, .offline-route-svg .sketch-research-region:hover circle { fill: color-mix(in srgb, var(--orange) 13%, transparent); stroke-width: 3; }
+.research-note-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 16px; }
+.research-note-card { min-width: 0; }
+.research-note-card .section-title { align-items: center; }
+.research-note-card time, .research-reader-meta { color: var(--muted); font-size: .75rem; }
+.research-note-title { display: block; width: 100%; margin-top: 12px; border: 0; padding: 0; background: transparent; text-align: left; color: var(--text); cursor: pointer; }
+.research-note-title h2 { font-size: 1.05rem; line-height: 1.5; }
+.research-note-preview { display: -webkit-box; min-height: 3.8em; overflow: hidden; color: var(--muted); font-size: .8125rem; line-height: 1.6; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.research-note-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+.research-note-actions .button { white-space: normal; }
+.research-reader-meta, .research-reader-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-block: 10px 16px; }
+.research-markdown { line-height: 1.7; overflow-wrap: anywhere; }
+.research-markdown h1, .research-markdown h2, .research-markdown h3 { margin-block: 1.2em .5em; font-weight: 650; }
+.research-markdown h1 { font-size: 1.45rem; }
+.research-markdown h2 { font-size: 1.2rem; }
+.research-markdown h3 { font-size: 1rem; }
+.research-markdown p, .research-markdown ul, .research-markdown ol, .research-markdown blockquote { margin-block: .7em; }
+.research-markdown ul, .research-markdown ol { padding-left: 1.5rem; }
+.research-markdown a { color: var(--green); text-decoration: underline; }
+.research-markdown-table { margin-block: 14px; }
+.research-markdown-table table { min-width: 520px; }
+.research-markdown-table td, .research-markdown-table th { max-width: none; }
+.research-linked { border-top: 1px solid var(--line); margin-top: 20px; padding-top: 12px; }
+.research-linked h3 { font-size: .9rem; font-weight: 650; }
+.research-linked ul { padding-left: 1.25rem; }
+.research-choice-list { display: flex; flex-wrap: wrap; gap: 8px 18px; min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
+.research-choice-list legend { padding-inline: 5px; font-size: .8125rem; font-weight: 650; }
+.research-choice-list label { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; font-size: .8125rem; }
+.research-choice-list input, .research-region-editor input[type="checkbox"] { width: 20px; height: 20px; accent-color: var(--green); flex: 0 0 auto; }
+.research-region-editor { display: grid; gap: 12px; padding: 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-soft); }
+.research-region-editor h3 { font-size: .9rem; font-weight: 650; }
+.research-region-editor .page-hint { margin: 0; }
+.research-region-editor .smart-gps { display: grid; gap: 6px; }
 .route-map .route-point-dimmed { opacity: .45; filter: grayscale(1); }
 .route-map .route-point-parked { border-style: dashed; background: #68717a; }
 .route-map-drawing { cursor: crosshair; touch-action: none; }

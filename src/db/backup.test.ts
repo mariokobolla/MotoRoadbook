@@ -46,6 +46,12 @@ async function prepareVersionedTrip(database: MotoRoadbookDatabase) {
       cutAfterPointIds: [], options: { mode: 'distance', maxKm: 200, maxDrivingMinutes: 240, averageSpeedKmh: 45, departureTime: '09:00', sunsetTime: '18:30', sunsetBufferMinutes: 0 },
       streetRouting: routing,
     },
+    researchNotes: [{
+      id: 'research-note', title: 'Küstenvergleich', tag: 'region', content: '| Ort | Stärke |\n| --- | --- |',
+      countryCodes: ['ME'], linkedPointIds: points.slice(0, 2).map((point) => point.id),
+      region: { lat: 43, lon: 18, radiusKm: 30, label: 'Montenegro' }, showOnMap: true,
+      sourceUrl: 'https://example.com/recherche', createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-02T00:00:00.000Z',
+    }],
   })
   await database.stages.update(stage.id, { polarstepsDraft: { selectedPointIds: stage.routepointIds.slice(0, 1), anecdotes: 'Fähranleger', tone: 'adventure', generatedText: 'Notiz' } })
   return { trip: (await database.trips.get(trip!.id))!, points, stage }
@@ -78,6 +84,21 @@ describe('validated backup replacement', () => {
     database.close()
     await database.open()
     expect((await createBackup(database)).data).toEqual(backup.data)
+  })
+
+  it('validates research notes in full and single-trip V4 exports without changing the schema version', async () => {
+    const database = await openDatabase()
+    const prepared = await prepareVersionedTrip(database)
+    const note = prepared.trip.researchNotes?.[0]
+    expect(note?.content).toContain('| Ort | Stärke |')
+    const backup = await createBackup(database)
+    expect(backup.schemaVersion).toBe(4)
+    expect(parseBackupJson(JSON.stringify(backup)).data.trips.find((trip) => trip.id === prepared.trip.id)?.researchNotes).toEqual(prepared.trip.researchNotes)
+    const invalid = structuredClone(backup)
+    invalid.data.trips.find((trip) => trip.id === prepared.trip.id)!.researchNotes![0]!.region!.radiusKm = -1
+    expect(() => validateBackup(invalid)).toThrow(/Regionsradius/)
+    const file = await createTripFile(prepared.trip.id, 'Recherche ergänzt', false, database)
+    expect(parseTripFileJson(JSON.stringify(file)).data.trip.researchNotes).toEqual(prepared.trip.researchNotes)
   })
   it('accepts existing V2 snapshots and rejects wrong formats, unsupported versions, missing tables and broken references', async () => {
     const database = await openDatabase()
@@ -152,6 +173,7 @@ describe('single trip version files and archive index', () => {
     expect(imported.id).not.toBe(sourceFile.data.trip.id)
     expect(imported).toMatchObject({ version: 2, parentTripName: sourceFile.tripName, parentVersion: 2, commitMessage: 'Abzweig' })
     expect(imported.journalEntries?.[0]?.id).not.toBe('journal-entry')
+    expect(imported.researchNotes?.[0]?.id).not.toBe('research-note')
 
     const addedPoints = await database.routepoints.where('tripId').equals(imported.id).toArray()
     const addedStages = await database.stages.where('tripId').equals(imported.id).toArray()
@@ -159,6 +181,7 @@ describe('single trip version files and archive index', () => {
     const originalPointIds = new Set(sourceFile.data.routepoints.map((point) => point.id))
     expect(addedPoints).toHaveLength(sourceFile.counts.routepoints)
     expect(addedPoints.every((point) => !originalPointIds.has(point.id))).toBe(true)
+    expect(imported.researchNotes?.[0]?.linkedPointIds?.every((id) => addedPoints.some((point) => point.id === id))).toBe(true)
     expect(addedStages.every((stage) => stage.routepointIds.every((id) => addedPoints.some((point) => point.id === id)))).toBe(true)
     expect(addedStages.every((stage) => !sourceFile.data.stages.some((source) => source.id === stage.id))).toBe(true)
     expect(addedStages.every((stage) => [stage.startAccommodationId, stage.endAccommodationId].every((id) => id === undefined || addedStays.some((stay) => stay.id === id)))).toBe(true)

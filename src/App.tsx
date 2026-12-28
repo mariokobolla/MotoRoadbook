@@ -4,7 +4,7 @@ import { useRegisterSW } from 'virtual:pwa-register/react'
 import {
   ArrowDownToLine, ArrowUpRight, BookOpen, Check, ChevronDown, ClipboardCheck, Compass,
   Globe2, HardDrive, LifeBuoy, MapPin, Moon, Mountain, Route, Scissors, Sparkles, Sun, Wifi, WifiOff, X, CircleHelp,
-  type LucideIcon,
+  StickyNote, type LucideIcon,
 } from 'lucide-react'
 import { db } from './db/database'
 import { BackupView, CountryInfos, Overview, RoutepointPool, StagePlanner } from './components/TravelViews'
@@ -13,7 +13,7 @@ import { useOnlineStatus } from './hooks/useOnlineStatus'
 import { RoadbookPrint } from './components/RoadbookPrint'
 import { AccessibilitySettings } from './components/AccessibilitySettings'
 import { useTourGuardian } from './hooks/useTourGuardian'
-import type { Routepoint, Stage } from './types/tour'
+import type { ResearchNote, Routepoint, Stage } from './types/tour'
 import { flushAllAutoSaves } from './lib/autoSave'
 
 const TourGuardianBanner = lazy(() => import('./components/TourGuardianBanner'))
@@ -24,8 +24,11 @@ const PolarstepsStory = lazy(() => import('./components/PolarstepsStory').then((
 const EmergencyKit = lazy(() => import('./components/EmergencyKit'))
 const UndoControls = lazy(() => import('./components/UndoControls'))
 const HelpCenter = lazy(() => import('./components/HelpCenter'))
+const ResearchNotesView = lazy(() => import('./components/ResearchNotesView').then((module) => ({ default: module.ResearchNotesView })))
+const ResearchNoteModal = lazy(() => import('./components/ResearchNotesView').then((module) => ({ default: module.ResearchNoteModal })))
+const ResearchNoteEditor = lazy(() => import('./components/ResearchNotesView').then((module) => ({ default: module.ResearchNoteEditor })))
 
-type View = 'overview' | 'stages' | 'points' | 'chain' | 'countries' | 'story' | 'checklist' | 'emergency' | 'backup' | 'help'
+type View = 'overview' | 'stages' | 'points' | 'chain' | 'countries' | 'story' | 'checklist' | 'emergency' | 'research' | 'backup' | 'help'
 const navigation: { id: View; label: string; mobile: string; icon: LucideIcon; title: string; subtitle: string }[] = [
   { id: 'overview', label: 'Reise-Übersicht', mobile: 'Reise', icon: Compass, title: 'Dein nächstes Abenteuer.', subtitle: 'Alles an einem Ort. Und überall dabei.' },
   { id: 'stages', label: 'Etappen-Planer', mobile: 'Etappen', icon: Route, title: 'Der Weg ist das Erlebnis.', subtitle: 'Deine Tagesetappen, Stopps und kleinen Umwege.' },
@@ -35,6 +38,7 @@ const navigation: { id: View; label: string; mobile: string; icon: LucideIcon; t
   { id: 'story', label: 'Polarsteps-Story', mobile: 'Story', icon: Sparkles, title: 'Kurven werden Geschichten.', subtitle: 'Dein Magazintext. Dein Fotobuch. Deine Erinnerungen.' },
   { id: 'checklist', label: 'Packliste & Check', mobile: 'Packliste', icon: ClipboardCheck, title: 'Mit gutem Gefühl losfahren.', subtitle: 'Wochen vorher. Tage vorher. Und am Abreisetag.' },
   { id: 'emergency', label: 'Notfall-Koffer', mobile: 'Notfall', icon: LifeBuoy, title: 'Ruhe bewahren. Gut vorbereitet.', subtitle: 'Wetter vergleichen, Umplanung prüfen, wichtige Informationen griffbereit.' },
+  { id: 'research', label: 'Recherche-Notizen', mobile: 'Recherche', icon: StickyNote, title: 'Erst recherchieren. Dann losfahren.', subtitle: 'Vergleiche, Routenlogik und sichtbare Regionen an einem Ort.' },
   { id: 'backup', label: 'Export / Backup', mobile: 'Backup', icon: ArrowDownToLine, title: 'Dein Roadbook. Deine Daten.', subtitle: 'Ein gutes Gefühl – auch wenn das Netz aufhört.' },
   { id: 'help', label: 'Hilfe', mobile: 'Hilfe', icon: CircleHelp, title: 'Gut erklärt. Einfach loslegen.', subtitle: 'Praktische Hilfe für Planung, Gerätewechsel und unterwegs.' },
 ]
@@ -46,6 +50,8 @@ export default function App() {
   const [selectedStageId, setSelectedStageId] = useState('')
   const [jumpTarget, setJumpTarget] = useState<{ pointId: string; view: View } | null>(null)
   const [poolJump, setPoolJump] = useState(0)
+  const [researchReading, setResearchReading] = useState<ResearchNote | null>(null)
+  const [researchEditing, setResearchEditing] = useState<ResearchNote | null>(null)
   const guardian = useTourGuardian()
   const [dark, setDark] = useState(() => window.matchMedia('(prefers-color-scheme: dark)').matches)
   const online = useOnlineStatus()
@@ -146,10 +152,11 @@ export default function App() {
           {(offlineReady || needRefresh) && <div className="pwa-banner" role="status"><span><Check size={17} aria-hidden="true" />{needRefresh ? 'Eine neue App-Version ist verfügbar.' : 'Bereit für Funklöcher. Deine App ist jetzt offline verfügbar.'}</span>{needRefresh && <button           className="text-button" onClick={() => { void flushAllAutoSaves().then(() => updateServiceWorker(true)).catch((error: unknown) => setSwError(`Speichern / Update fehlgeschlagen: ${String(error)}`)) }}>Jetzt aktualisieren<ArrowUpRight size={15} aria-hidden="true" /></button>}<button className="icon-button" aria-label="Hinweis schließen" onClick={() => { setOfflineReady(false); setNeedRefresh(false) }}><X size={16} /></button></div>}
           {(guardian.active || guardian.error) && <Suspense fallback={<p className="page-hint" role="status">Tour-Wächter wird geöffnet …</p>}><TourGuardianBanner {...guardian} stages={stages} points={points} accommodations={accommodations} countries={[...countries, ...references]} onJump={jumpToPosition} onStop={guardian.toggle} /></Suspense>}
           {view === 'help' ? <Suspense fallback={<p role="status">Hilfe wird geöffnet …</p>}><HelpCenter online={online} /></Suspense> : view === 'backup' ? <BackupView {...(trip ? { trip } : {})} onTripImported={(imported) => { setTripId(imported.id); setSelectedStageId('') }} /> : !trip ? <div className="panel empty-state"><Mountain size={32} /><h2>Noch keine Reise vorhanden</h2><p>In dieser Datenbank gibt es aktuell keine gespeicherten Reisen.</p></div> : <>
-            {view === 'overview' && <Overview trip={trip} stages={stages} points={points} countries={countries}             onPlan={openPlan} onPrint={() => withSaved(() => { setPrinting(true); window.scrollTo(0, 0) })} />}
-            {view === 'stages' && <StagePlanner key={trip.id} trip={trip} stages={stages} points={points} accommodations={accommodations}             selectedId={selectedStageId} onSelect={(id) => withSaved(() => setSelectedStageId(id))} onPrint={() => withSaved(() => { setPrinting(true); window.scrollTo(0, 0) })} onStory={(id) => navigate('story', () => setSelectedStageId(id))} {...(guardian.position ? { gpsPosition: guardian.position } : {})} />}
+            {view === 'research' && <Suspense fallback={<p role="status">Recherche-Notizen werden geöffnet …</p>}><ResearchNotesView trip={trip} points={points} onOpenNote={setResearchReading} onShowOnMap={() => navigate('chain')} /></Suspense>}
+            {view === 'overview' && <Overview trip={trip} stages={stages} points={points} countries={countries}             onPlan={openPlan} onResearch={() => navigate('research')} onPrint={() => withSaved(() => { setPrinting(true); window.scrollTo(0, 0) })} />}
+            {view === 'stages' && <StagePlanner key={trip.id} trip={trip} stages={stages} points={points} accommodations={accommodations}             selectedId={selectedStageId} onSelect={(id) => withSaved(() => setSelectedStageId(id))} onPrint={() => withSaved(() => { setPrinting(true); window.scrollTo(0, 0) })} onStory={(id) => navigate('story', () => setSelectedStageId(id))} onOpenResearchNote={setResearchReading} {...(guardian.position ? { gpsPosition: guardian.position } : {})} />}
             {view === 'points' && <RoutepointPool key={`${trip.id}-${poolJump}`} tripId={trip.id} tripName={trip.name} points={points} stages={stages} />}
-            {view === 'chain' && <Suspense fallback={<p className="page-hint" role="status">Perlenkette wird geöffnet …</p>}><PearlChain key={trip.id} trip={trip} points={points} stages={stages} onPlan={openPlan} {...(guardian.position ? { gpsPosition: guardian.position } : {})} /></Suspense>}
+            {view === 'chain' && <Suspense fallback={<p className="page-hint" role="status">Perlenkette wird geöffnet …</p>}><PearlChain key={trip.id} trip={trip} points={points} stages={stages} onPlan={openPlan} onOpenResearchNote={setResearchReading} {...(guardian.position ? { gpsPosition: guardian.position } : {})} /></Suspense>}
             {view === 'countries' && <CountryInfos countries={countries} references={references} />}
             {view === 'story' && <Suspense fallback={<p className="page-hint" role="status">Polarsteps-Story wird geöffnet …</p>}><PolarstepsStory trip={trip} stages={stages} points={points} accommodations={accommodations}             selectedId={selectedStageId} onSelect={(id) => withSaved(() => setSelectedStageId(id))} online={online} /></Suspense>}
             {view === 'checklist' && <Suspense fallback={<p className="page-hint" role="status">Packliste wird geöffnet …</p>}><ChecklistView key={trip.id} tripId={trip.id} items={checklistItems} /></Suspense>}
@@ -158,6 +165,8 @@ export default function App() {
           <footer className="main-footer"><span><Mountain size={14} aria-hidden="true" />Mit Vorfreude geplant. Für unterwegs gemacht.</span><span>Dein Weg beginnt hier.</span></footer>
         </main>
       </div>
+          {trip && researchReading && <Suspense fallback={null}><ResearchNoteModal note={trip.researchNotes?.find((note) => note.id === researchReading.id) ?? researchReading} points={points} onClose={() => setResearchReading(null)} onEdit={() => { setResearchReading(null); setResearchEditing(researchReading) }} /></Suspense>}
+          {trip && researchEditing && <Suspense fallback={null}><ResearchNoteEditor trip={trip} points={points} note={researchEditing} onClose={() => setResearchEditing(null)} onSaved={(saved) => { setResearchEditing(null); setResearchReading(saved) }} /></Suspense>}
       <nav className="mobile-nav" aria-label="Mobile Hauptnavigation">{navigation.map(({ id, mobile, icon: Icon }) => <button key={id} onClick={() => navigate(id)} className={view === id ? 'active' : ''} aria-current={view === id ? 'page' : undefined}><Icon size={21} strokeWidth={1.8} aria-hidden="true" /><span>{mobile}</span></button>)}</nav>
     </div></>
   )

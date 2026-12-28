@@ -1,10 +1,10 @@
-import type { Accommodation, ChecklistItem, PearlChainPlan, Routepoint, Stage, Trip } from '../types/tour'
+import type { Accommodation, ChecklistItem, PearlChainPlan, ResearchNote, Routepoint, Stage, Trip } from '../types/tour'
 import { mapsCheckUrl, type Coordinates } from '../lib/geo'
 import { optionalHttpUrl, parseIdeaValues, type RoutepointIdea } from '../lib/ideaImport'
 import { addCalendarDays, expandRoundtrip, previewDays } from '../lib/stageCutter'
 import { timeMinutes } from '../lib/sunset'
 import { db, type MotoRoadbookDatabase } from './database'
-import { parseChecklistItem, parseTrip } from '../lib/tourValidation'
+import { parseChecklistItem, parseResearchNote, parseTrip } from '../lib/tourValidation'
 import { canonicalCountryCode, COUNTRY_REFERENCE_SCOPE, countryInfoForTrip } from './countries'
 import { standardChecklist } from './checklistSeed'
 import { parseEmergencyPackage, type EmergencyPackage } from '../lib/emergency'
@@ -52,6 +52,32 @@ export async function saveTrip(trip: Trip, isNew: boolean, database = db) {
       await database.countryInfos.add(countryInfoForTrip(code, saved.id, references.find((country) => canonicalCountryCode(country.countryCode) === code)))
     }
     return saved
+  })
+}
+
+export async function saveResearchNote(tripId: string, value: ResearchNote, isNew: boolean, database = db) {
+  const note = parseResearchNote(value)
+  return mutate(database, tripId, isNew ? 'Recherche-Notiz angelegt' : 'Recherche-Notiz geändert', [database.trips], async () => {
+    const trip = await requireTrip(tripId, database)
+    const notes = trip.researchNotes ?? []
+    const index = notes.findIndex((item) => item.id === note.id)
+    if (isNew && index !== -1) throw new Error('Diese Recherche-Notiz existiert bereits.')
+    if (!isNew && index === -1) throw new Error('Die Recherche-Notiz wurde nicht gefunden.')
+    const researchNotes = [...notes]
+    if (index === -1) researchNotes.push(note)
+    else researchNotes[index] = note
+    await database.trips.update(tripId, { researchNotes })
+    return note
+  })
+}
+
+export async function deleteResearchNote(tripId: string, noteId: string, confirmed: boolean, database = db) {
+  if (!confirmed) throw new Error('Das Löschen der Recherche-Notiz muss ausdrücklich bestätigt werden.')
+  return mutate(database, tripId, 'Recherche-Notiz gelöscht', [database.trips], async () => {
+    const trip = await requireTrip(tripId, database)
+    const notes = trip.researchNotes ?? []
+    if (!notes.some((note) => note.id === noteId)) throw new Error('Die Recherche-Notiz wurde nicht gefunden.')
+    await database.trips.update(tripId, { researchNotes: notes.filter((note) => note.id !== noteId) })
   })
 }
 

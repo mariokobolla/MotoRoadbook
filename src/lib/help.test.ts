@@ -4,7 +4,7 @@ import { buildHelpContext } from './help'
 describe('offline Help context', () => {
   it('includes practical documented workflows and a clearly separated question, not private app state', () => {
     const prompt = buildHelpContext('  Wie übertrage ich meine Reise?  ')
-    for (const phrase of ['OneDrive', 'Zumo', 'Perlenkette', 'iPhone', 'Tour-Wächter', '800 ms', 'zehn', 'ersetzt', 'keinen automatischen']) {
+    for (const phrase of ['OneDrive', 'Zumo', 'Perlenkette', 'iPhone', 'Tour-Wächter', 'Recherche-Notizen', 'Notiz-Regionen', '800 ms', 'zehn', 'ersetzt', 'keinen automatischen']) {
       expect(prompt.toLowerCase()).toContain(phrase.toLowerCase())
     }
     expect(prompt).toContain('FRAGE ZUR BEDIENUNG: "Wie übertrage ich meine Reise?"')

@@ -8,7 +8,7 @@ import { createBackup } from '../db/database'
 import { bipAndGoNote, canonicalCountryCode, creditCardPlanningNote } from '../db/countries'
 import { bookingStatusLabels, categoryLabels, drivingMinutes, formatDate, formatKm, formatMinutes, stageLabels, stagePoints } from '../lib/format'
 import { checkSunset, formatArrivalTime } from '../lib/sunset'
-import type { Accommodation, CountryInfo, Routepoint, RoutepointCategory, Stage, Trip } from '../types/tour'
+import type { Accommodation, CountryInfo, ResearchNote, Routepoint, RoutepointCategory, Stage, Trip } from '../types/tour'
 import { mapsCheckUrl, validCoordinates } from '../lib/geo'
 import { createEveningFuelStop, deleteStage, saveRoutepointStatus } from '../db/planning'
 import { ConfirmDialog } from './Dialog'
@@ -103,13 +103,13 @@ function TripNotes({ trip }: { trip: Trip }) {
   )
 }
 
-export function Overview({ trip, stages, points, countries, onPlan, onPrint }: {
-  trip: Trip; stages: Stage[]; points: Routepoint[]; countries: CountryInfo[]; onPlan: (id?: string) => void; onPrint: () => void
+export function Overview({ trip, stages, points, countries, onPlan, onPrint, onResearch }: {
+  trip: Trip; stages: Stage[]; points: Routepoint[]; countries: CountryInfo[]; onPlan: (id?: string) => void; onPrint: () => void; onResearch?: () => void
 }) {
   const distance = stages.reduce((total, stage) => total + stage.estimatedDistanceKm, 0)
   return (
     <>
-      <div className="manager-toolbar"><button className="button secondary" onClick={onPrint}><Printer size={17} aria-hidden="true" />A4-Roadbook drucken</button></div>
+      <div className="manager-toolbar"><button className="button secondary" onClick={onPrint}><Printer size={17} aria-hidden="true" />A4-Roadbook drucken</button><button className="button secondary" onClick={onResearch}><StickyNote size={17} aria-hidden="true" />Recherche-Notizen · {trip.researchNotes?.length ?? 0}</button></div>
       <section className="trip-hero">
         <div className="hero-landscape" aria-hidden="true">
           <svg viewBox="0 0 760 330" preserveAspectRatio="xMaxYMid slice">
@@ -167,7 +167,7 @@ export function Overview({ trip, stages, points, countries, onPlan, onPrint }: {
 }
 
 type StagePlannerProps = {
-  trip: Trip; stages: Stage[]; points: Routepoint[]; accommodations: Accommodation[]; selectedId: string; onSelect: (id: string) => void; onStory: (id: string) => void; onPrint: () => void; gpsPosition?: GuardianPosition
+  trip: Trip; stages: Stage[]; points: Routepoint[]; accommodations: Accommodation[]; selectedId: string; onSelect: (id: string) => void; onStory: (id: string) => void; onPrint: () => void; gpsPosition?: GuardianPosition; onOpenResearchNote?: (note: ResearchNote) => void
 }
 
 export function StagePlanner(props: StagePlannerProps) {
@@ -184,7 +184,7 @@ export function StagePlanner(props: StagePlannerProps) {
   </>
 }
 
-function StagePlannerContent({ trip, stages, points, accommodations, selectedId, onSelect, onStory, gpsPosition }: StagePlannerProps) {
+function StagePlannerContent({ trip, stages, points, accommodations, selectedId, onSelect, onStory, gpsPosition, onOpenResearchNote }: StagePlannerProps) {
   const [editingStay, setEditingStay] = useState<{ field: 'startAccommodationId' | 'endAccommodationId'; stay?: Accommodation } | null>(null)
   const [stayMessage, setStayMessage] = useState('')
   const [stayError, setStayError] = useState('')
@@ -264,7 +264,7 @@ function StagePlannerContent({ trip, stages, points, accommodations, selectedId,
         <Suspense fallback={<p role="status">Wetterkarte wird geöffnet …</p>}><StageWeather key={stage.id} stage={stage} {...(stageWeatherLocation(stage, points, accommodations) ? { location: stageWeatherLocation(stage, points, accommodations)! } : {})} /></Suspense>
         <Suspense fallback={<p role="status">Tour-Taktung wird geöffnet …</p>}><DayPlanning key={stage.id} stage={stage} points={points} accommodations={accommodations} /></Suspense>
         <Suspense fallback={<p className="page-hint" role="status">Routen-Austausch wird geöffnet …</p>}><StageRouteActions key={stage.id} trip={trip} stage={stage} stages={stages} points={points} accommodations={accommodations} /></Suspense>
-        <Suspense fallback={<p className="page-hint" role="status">Karte wird geöffnet …</p>}>        <RouteMap points={selectedPoints} accommodations={selectedStays} {...(stage.startAccommodationId ? { startAccommodationId: stage.startAccommodationId } : {})} {...(stage.endAccommodationId ? { endAccommodationId: stage.endAccommodationId } : {})} {...(stage.importedTrack ? { trackSegments: stage.importedTrack.segments, partialTrack: !!stage.importedTrack.partial } : {})} {...(gpsPosition ? { gpsPosition } : {})} /></Suspense>
+        <Suspense fallback={<p className="page-hint" role="status">Karte wird geöffnet …</p>}>        <RouteMap points={selectedPoints} accommodations={selectedStays} researchNotes={trip.researchNotes ?? []} researchPoints={points} {...(onOpenResearchNote ? { onOpenResearchNote } : {})} {...(stage.startAccommodationId ? { startAccommodationId: stage.startAccommodationId } : {})} {...(stage.endAccommodationId ? { endAccommodationId: stage.endAccommodationId } : {})} {...(stage.importedTrack ? { trackSegments: stage.importedTrack.segments, partialTrack: !!stage.importedTrack.partial } : {})} {...(gpsPosition ? { gpsPosition } : {})} /></Suspense>
         <div className="stays-grid">
           {([
             ['Start-Unterkunft', stage.startAccommodationId, 'startAccommodationId'],

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { createBackup, MotoRoadbookDatabase } from './database'
-import { adoptPearlChain, branchTrip, createEveningFuelStop, deleteRoutepoint, deleteStage, deleteTrip, importIdeas, loadStandardChecklist, savePearlChain, saveRoutepoint, saveRoutepointPosition, saveRoutepointStatus, saveStage, saveTrip } from './planning'
+import { adoptPearlChain, branchTrip, createEveningFuelStop, deleteResearchNote, deleteRoutepoint, deleteStage, deleteTrip, importIdeas, loadStandardChecklist, savePearlChain, saveResearchNote, saveRoutepoint, saveRoutepointPosition, saveRoutepointStatus, saveStage, saveTrip } from './planning'
 import { COUNTRY_REFERENCE_SCOPE, referenceCountries } from './countries'
 import { seedRoutepoints, seedStages, seedTrip } from './seed'
 import { addCalendarDays, previewDays } from '../lib/stageCutter'
@@ -68,6 +68,10 @@ describe('atomic planning operations', () => {
     expect(countries.find((country) => country.countryCode === 'XYZ')).toMatchObject({ roamingWarning: expect.stringContaining('unbekannt') })
     const swiss = countries.find((country) => country.countryCode === 'CH')!
     await database.countryInfos.update(swiss.id, { notes: 'Eigene Notiz', creditCardAndCash: 'Bank erledigt' })
+    const savedNote = { id: 'preserved-research', title: 'Recherche', tag: 'tech' as const, content: 'Notiztext', createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' }
+    await database.trips.update(created.id, { researchNotes: [savedNote] })
+    await saveTrip({ ...created, countryCodes: ['TR'] }, false, database)
+    expect((await database.trips.get(created.id))?.researchNotes).toEqual([savedNote])
     await database.trips.update(created.id, { pearlChain: { ...plan, pointIds: [], cutAfterPointIds: [] } })
     await saveTrip({ ...created, countryCodes: ['TR'] }, false, database)
     expect((await database.trips.get(created.id))?.countryCodes).toEqual(['TR'])
@@ -79,6 +83,26 @@ describe('atomic planning operations', () => {
     await expect(saveTrip({ ...created, countryCodes: ['invalid'] }, false, database)).rejects.toThrow(/Länderkürzel/)
     await expect(saveTrip({ ...created, id: COUNTRY_REFERENCE_SCOPE }, true, database)).rejects.toThrow(/reserviert/)
     await expect(saveTrip({ ...created, id: 'missing-trip' }, false, database)).rejects.toThrow(/Reise/)
+  })
+
+  it('creates, edits and deletes research notes with conflict-safe Undo', async () => {
+    const database = await openDatabase()
+    const note = {
+      id: 'research-note', title: 'Küstenvergleich', tag: 'region' as const, content: '| Ort | Stärke |\n| --- | --- |',
+      linkedPointIds: [seedRoutepoints[0]!.id], region: { lat: 43, lon: 18, radiusKm: 30 },
+      createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
+    }
+    await saveResearchNote(seedTrip.id, note, true, database)
+    await saveResearchNote(seedTrip.id, { ...note, title: 'Aktualisierter Vergleich', updatedAt: '2026-01-02T00:00:00.000Z' }, false, database)
+    expect((await database.trips.get(seedTrip.id))?.researchNotes?.[0]?.title).toBe('Aktualisierter Vergleich')
+    await getUndoHistory(database).undo()
+    expect((await database.trips.get(seedTrip.id))?.researchNotes?.[0]?.title).toBe('Küstenvergleich')
+
+    await expect(deleteResearchNote(seedTrip.id, note.id, false, database)).rejects.toThrow(/bestätigt/)
+    await deleteResearchNote(seedTrip.id, note.id, true, database)
+    expect((await database.trips.get(seedTrip.id))?.researchNotes).toEqual([])
+    await getUndoHistory(database).undo()
+    expect((await database.trips.get(seedTrip.id))?.researchNotes?.[0]).toEqual(note)
   })
 
   it('requires confirmation and cascades only the deleted trip, retaining other trips and reference countries', async () => {

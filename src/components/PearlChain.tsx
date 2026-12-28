@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, Check, Save, Scissors, WandSparkles } from 'lucide-react'
-import type { PearlChainPlan, Routepoint, Stage, StageCuttingOptions, StreetRoutingProfileId, Trip } from '../types/tour'
+import type { PearlChainPlan, ResearchNote, Routepoint, Stage, StageCuttingOptions, StreetRoutingProfileId, Trip } from '../types/tour'
 import { estimatedRoadKm, isRoutepointDimmed, mapsCheckUrl, nearestNeighbor, sortPointsAlongCorridor, validCoordinates } from '../lib/geo'
 import { addCalendarDays, automaticCuts, expandRoundtrip, previewDays, reversePearlChain } from '../lib/stageCutter'
 import { formatDate, formatKm as km, formatMinutes } from '../lib/format'
@@ -25,7 +25,7 @@ const visitDurations = [15, 30, 60, 90, 120]
 type MapMode = 'info' | 'tap' | 'draw'
 type MapSize = 'half' | 'large' | 'full'
 
-export function PearlChain({ trip, points, stages, onPlan, gpsPosition }: { trip: Trip; points: Routepoint[]; stages: Stage[]; onPlan: (id?: string) => void; gpsPosition?: GuardianPosition }) {
+export function PearlChain({ trip, points, stages, onPlan, gpsPosition, onOpenResearchNote }: { trip: Trip; points: Routepoint[]; stages: Stage[]; onPlan: (id?: string) => void; gpsPosition?: GuardianPosition; onOpenResearchNote?: (note: ResearchNote) => void }) {
   const [dirty, setDirty] = useState(!trip.pearlChain)
   const [draftPlan, setDraftPlan] = useState<PearlChainPlan>(() => trip.pearlChain ?? {
     pointIds: points.filter((point) => point.status !== 'parked').map((point) => point.id), cutAfterPointIds: [], options: { ...defaultOptions },
@@ -259,7 +259,7 @@ export function PearlChain({ trip, points, stages, onPlan, gpsPosition }: { trip
             </div>
             {mapMode === 'draw' && <label className="corridor-control"><span>Magnet-Korridor</span><input type="range" min="0" max={corridorOptions.length - 1} step="1" value={corridorOptions.indexOf(corridorKm)} aria-label="Magnet-Korridor in Kilometern" onChange={(event) => setCorridorKm(corridorOptions[Number(event.target.value)]!)} /><output>{corridorKm} km</output><small>25 · 50 · 80 · 120 · 150 km</small></label>}
           </div>
-          <Suspense fallback={<p className="page-hint" role="status">Karte wird geöffnet …</p>}><RouteMap points={displayOrdered} allPoints={points} selectedPointIds={plan.pointIds} cutAfterPointIds={plan.cutAfterPointIds} streetRoutes={mapRoutes} interactionMode={mapMode} onPointAction={(point, action) => { void mapAction(point, action) }} onDrawPath={applyDrawnPath} {...(liveStatus ? { liveStatus } : {})} {...(liveStatus && liveUndo ? { onUndoLast: () => { update(liveUndo, 'Letzte Karten-Auswahl zurückgenommen.'); setLiveUndo(null) } } : {})} {...(gpsPosition ? { gpsPosition } : {})} /></Suspense>
+          <Suspense fallback={<p className="page-hint" role="status">Karte wird geöffnet …</p>}><RouteMap points={displayOrdered} allPoints={points} selectedPointIds={plan.pointIds} cutAfterPointIds={plan.cutAfterPointIds} streetRoutes={mapRoutes} interactionMode={mapMode} researchNotes={trip.researchNotes ?? []} researchPoints={points} {...(onOpenResearchNote ? { onOpenResearchNote } : {})} onPointAction={(point, action) => { void mapAction(point, action) }} onDrawPath={applyDrawnPath} {...(liveStatus ? { liveStatus } : {})} {...(liveStatus && liveUndo ? { onUndoLast: () => { update(liveUndo, 'Letzte Karten-Auswahl zurückgenommen.'); setLiveUndo(null) } } : {})} {...(gpsPosition ? { gpsPosition } : {})} /></Suspense>
         </div>
         <section className="panel pearl-list-panel" aria-label="Sortierbare Perlenkette">
           <div className="section-title"><h2>Deine Perlenkette</h2><span className="badge">{km(totalKm)} km geplant</span></div>

@@ -14,6 +14,29 @@ export interface TravelerProfile {
 export interface JournalEntry { id: Id; date: LocalDate; text: string; source: 'manual' | 'automatic' }
 export interface PrologDraft { title: string; text: string }
 
+export type ResearchNoteTag = 'route' | 'accommodation' | 'ferry' | 'culture' | 'region' | 'tech' | 'other'
+
+export interface ResearchNoteRegion {
+  lat: number
+  lon: number
+  radiusKm: number
+  label?: string
+}
+
+export interface ResearchNote {
+  id: Id
+  title: string
+  tag: ResearchNoteTag
+  content: string
+  countryCodes?: string[]
+  linkedPointIds?: Id[]
+  region?: ResearchNoteRegion
+  showOnMap?: boolean
+  sourceUrl?: string
+  createdAt: string
+  updatedAt: string
+}
+
 export interface Trip {
   id: Id
   name: string
@@ -34,6 +57,7 @@ export interface Trip {
   journalEntries?: JournalEntry[]
   logPlanningChanges?: boolean
   prologDraft?: PrologDraft
+  researchNotes?: ResearchNote[]
 }
 
 export interface StageCuttingOptions {

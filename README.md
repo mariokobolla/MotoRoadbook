@@ -85,6 +85,15 @@ Funktionsgarantie). Neue Positionen werden nicht automatisch an Google gesendet;
 Aktualisieren ist ein weiterer bewusster Klick. Die Vorschau lässt sich schließen.
 Offline bleiben GPS-Eingabe und lokale Speicherung nutzbar; keine Offline-Kacheln.
 
+### Recherche-Notizen und Karten-Regionen
+
+Unter **Recherche-Notizen** lassen sich Markdown-Notizen mit Tabellen, Themen,
+Ländern und verknüpften Zielen lokal speichern. Verknüpfte GPS-Ziele bestimmen
+eine Region automatisch; alternativ kann eine Position per Smart-GPS-Eingabe
+und ein Umkreis festgelegt werden. Notiz-Regionen sind auf Online-Karten und
+Offline-Skizzen antippbar, per Schalter ausblendbar und in V4-Backups sowie
+Einzelreise-JSON enthalten. Änderungen und Löschen lassen sich rückgängig machen.
+
 ### App installieren
 
 1. `npm.cmd run build` und `npm.cmd run preview` ausführen.

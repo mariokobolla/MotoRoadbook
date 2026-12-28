@@ -13,10 +13,10 @@ import { useOnlineStatus } from '../hooks/useOnlineStatus'
 import type { Routepoint, Stage } from '../types/tour'
 import { formatKm } from '../lib/format'
 
-export function IdeaImporter({ tripId, onClose, onImported, emergency = false, initialJson = '', stages = [] }: { tripId: string; onClose: () => void; onImported: (points: Routepoint[]) => void; emergency?: boolean; initialJson?: string; stages?: Stage[] }) {
+export function IdeaImporter({ tripId, onClose, onImported, emergency = false, initialJson = '', initialIdeas = '', stages = [] }: { tripId: string; onClose: () => void; onImported: (points: Routepoint[]) => void; emergency?: boolean; initialJson?: string; initialIdeas?: string; stages?: Stage[] }) {
   const [json, setJson] = useState(initialJson)
   const [confirmed, setConfirmed] = useState(false)
-  const [ideas, setIdeas] = useState('')
+  const [ideas, setIdeas] = useState(initialIdeas)
   const [settings] = useState(readApiKey)
   const [consent, setConsent] = useState(false)
   const [busy, setBusy] = useState<'import' | 'generate' | null>(null)
