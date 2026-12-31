@@ -35,9 +35,10 @@ export function streetLegKey(fromId: string, toId: string) {
 }
 
 export function getStreetLegSettings(routing: PearlChainStreetRouting, fromId: string, toId: string) {
+  const override = routing.legOverrides[streetLegKey(fromId, toId)]
   return {
-    profile: routing.legOverrides[streetLegKey(fromId, toId)]?.profile ?? routing.defaultProfile,
-    avoid: routing.defaultAvoid,
+    profile: override?.profile ?? routing.defaultProfile,
+    avoid: override?.avoid ?? routing.defaultAvoid,
   }
 }
 

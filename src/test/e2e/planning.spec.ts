@@ -60,7 +60,7 @@ test('imports, maps, sorts, cuts and edits a plan with persistent offline data',
   await page.locator('.leaflet-marker-icon').first().click()
   await expect(page.locator('.leaflet-popup-content a')).toHaveAttribute('href', /google\.com\/maps\/search\/\?.*&hl=de$/)
   await page.locator('.leaflet-popup-close-button').click()
-  const names = page.locator('.pearl-list .pearl-point-copy > strong')
+  const names = page.locator('.pearl-list .pearl-name-button')
   await expect(names).toHaveText(['Import-A', 'Import-C', 'Import-B'])
   await page.getByRole('button', { name: 'Perlenkette geografisch sortieren', exact: true }).click()
   await expect(names).toHaveText(['Import-A', 'Import-B', 'Import-C'])

@@ -1,6 +1,6 @@
 import type { PearlChainPlan, Routepoint, StageCuttingOptions } from '../types/tour'
 import { assertUniquePoints, estimatedRoadKm } from './geo'
-import { getCurrentStreetRoute, STREET_ROUTING_PROFILES } from './streetRouting'
+import { getCurrentStreetRoute, streetLegKey, STREET_ROUTING_PROFILES } from './streetRouting'
 import type { PearlChainStreetRouting } from '../types/tour'
 import { timeMinutes } from './sunset'
 
@@ -76,7 +76,9 @@ function summarize(points: Routepoint[], from: number, to: number, dayNumber: nu
     } else {
       const estimate = estimatedRoadKm(previous, current)
       distanceKm += estimate
-      drivingMinutes += estimate / options.averageSpeedKmh * 60
+      const sectionProfile = routing?.legOverrides[streetLegKey(previous.id, current.id)]?.profile
+      const speed = sectionProfile ? STREET_ROUTING_PROFILES[sectionProfile].speedKmh : options.averageSpeedKmh
+      drivingMinutes += estimate / speed * 60
       estimatedLegs++
     }
   }
@@ -84,6 +86,8 @@ function summarize(points: Routepoint[], from: number, to: number, dayNumber: nu
   const arrivalMinutes = timeMinutes(options.departureTime)! + Math.ceil(drivingMinutes + stopMinutes)
   const daylightBufferMinutes = timeMinutes(options.sunsetTime)! - arrivalMinutes
   const warnings: string[] = []
+  const gravelStops = visits.filter((point) => point.roadSurface === 'gravel')
+  if (gravelStops.length) warnings.push(`Schotter-/Offroad-Warnung: ${gravelStops.map((point) => point.name).join(', ')}.`)
   if (options.mode === 'distance' && distanceKm > options.maxKm) warnings.push('Kilometer-Richtwert überschritten.')
   if (options.mode === 'drivingTime' && drivingMinutes > options.maxDrivingMinutes) warnings.push('Fahrzeit-Richtwert überschritten.')
   if (daylightBufferMinutes < options.sunsetBufferMinutes) warnings.push('Gewünschter Puffer vor Sonnenuntergang unterschritten.')

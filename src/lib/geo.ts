@@ -70,6 +70,39 @@ export function nearestNeighbor(points: Routepoint[], startId?: string, endId?: 
   return result
 }
 
+export function insertCheapest(points: Routepoint[], point: Routepoint, options: { startPointId?: string; endPointId?: string; roundtrip?: boolean } = {}) {
+  assertUniquePoints(points)
+  if (!validCoordinates(point)) throw new Error('Das neue Ziel enthält ungültige GPS-Koordinaten.')
+  if (points.some((item) => item.id === point.id)) throw new Error('Dieses Ziel ist bereits in der Perlenkette.')
+  if (!points.length) return [point]
+  const startIndex = options.startPointId ? points.findIndex((item) => item.id === options.startPointId) : 0
+  const endIndex = options.endPointId ? points.findIndex((item) => item.id === options.endPointId) : -1
+  if (startIndex < 0 || options.endPointId && endIndex < 0) throw new Error('Start und festes Ziel müssen ausgewählte Punkte sein.')
+  const candidates: { index: number; cost: number }[] = []
+  for (let index = startIndex + 1; index <= (endIndex >= 0 ? endIndex : points.length); index++) {
+    const from = points[index - 1]!
+    const to = index < points.length ? points[index]! : options.roundtrip ? points[startIndex]! : undefined
+    const cost = to
+      ? haversineKm(from, point) + haversineKm(point, to) - haversineKm(from, to)
+      : haversineKm(from, point)
+    candidates.push({ index, cost })
+  }
+  const best = candidates.reduce((selected, candidate) => candidate.cost < selected.cost ? candidate : selected)
+  return [...points.slice(0, best.index), point, ...points.slice(best.index)]
+}
+
+export function movePointAfter(points: Routepoint[], pointId: string, predecessorId?: string) {
+  const from = points.findIndex((point) => point.id === pointId)
+  const predecessor = predecessorId === undefined ? -1 : points.findIndex((point) => point.id === predecessorId)
+  if (from < 0 || predecessorId !== undefined && predecessor < 0) throw new Error('Ziel und Vorgänger müssen in der Perlenkette liegen.')
+  if (pointId === predecessorId) return [...points]
+  const next = [...points]
+  const [point] = next.splice(from, 1)
+  const insertAt = predecessorId === undefined ? 0 : next.findIndex((item) => item.id === predecessorId) + 1
+  next.splice(insertAt, 0, point!)
+  return next
+}
+
 export function sortPointsAlongCorridor(points: Routepoint[], path: readonly Coordinates[], corridorKm: number) {
   if (path.length < 2 || path.some((point) => !validCoordinates(point))) throw new Error('Die gezeichnete Runde braucht mindestens zwei gültige GPS-Punkte.')
   if (!Number.isFinite(corridorKm) || corridorKm <= 0) throw new Error('Der Magnet-Korridor muss größer als 0 km sein.')

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { estimatedRoadKm, haversineKm, isRoutepointDimmed, mapsCheckUrl, nearestNeighbor, sortPointsAlongCorridor, stageAccommodationConnections } from './geo'
+import { estimatedRoadKm, haversineKm, insertCheapest, isRoutepointDimmed, mapsCheckUrl, movePointAfter, nearestNeighbor, sortPointsAlongCorridor, stageAccommodationConnections } from './geo'
 import type { Routepoint } from '../types/tour'
 
 const point = (id: string, lon: number): Routepoint => ({ id, tripId: 'trip', name: id, category: 'other', lat: 0, lon, stayMinutes: 0, description: '', links: [] })
@@ -36,6 +36,19 @@ describe('nearest-neighbor pearl chain', () => {
     expect(sorted.map((item) => item.id)).toEqual(['a', 'c', 'e', 'd', 'b'])
     expect(points.map((item) => item.id)).toEqual(['a', 'b', 'c', 'd', 'e'])
     expect(new Set(sorted.map((item) => item.id)).size).toBe(points.length)
+  })
+
+  describe('pearl-chain insert and move', () => {
+    const tripPoints = [point('start', 0), point('11', 10), point('12', 20), point('end', 30)]
+    it('inserts a new point at the cheapest leg while preserving fixed start and end', () => {
+      const newPoint = point('black-sea', 15)
+      expect(insertCheapest(tripPoints, newPoint, { startPointId: 'start', endPointId: 'end' }).map(({ id }) => id))
+        .toEqual(['start', '11', 'black-sea', '12', 'end'])
+    })
+    it('moves an existing point directly after the requested predecessor without mutating input', () => {
+      expect(movePointAfter(tripPoints, 'end', '11').map(({ id }) => id)).toEqual(['start', '11', 'end', '12'])
+      expect(tripPoints.map(({ id }) => id)).toEqual(['start', '11', '12', 'end'])
+    })
   })
   it('reserves fixed endpoints and breaks equidistant ties in input order', () => {
     expect(nearestNeighbor(points, 'd', 'c').map((item) => item.id)).toEqual(['d', 'b', 'e', 'a', 'c'])

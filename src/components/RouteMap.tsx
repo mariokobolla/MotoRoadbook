@@ -10,6 +10,7 @@ import OfflineRouteSvg from './OfflineRouteSvg'
 import { tileSources } from '../lib/mapTiles'
 import { streetLegKey } from '../lib/streetRouting'
 import { getResearchNoteRegion, researchRegionExtent } from '../lib/researchRegion'
+import { roadSurfaceLabels, roadSurfaceWarning } from '../lib/roadSurface'
 const noAccommodations: Accommodation[] = []
 const noCuts: string[] = []
 const dayColors = ['#b66b3c', '#326b9a', '#8a5e9c', '#4b8064', '#b08b2c', '#a34d4d']
@@ -17,7 +18,7 @@ const dayColors = ['#b66b3c', '#326b9a', '#8a5e9c', '#4b8064', '#b08b2c', '#a34d
 type InteractionMode = 'info' | 'tap' | 'draw'
 type PointAction = 'toggle' | 'park'
 
-export default function RouteMap({ points, allPoints, selectedPointIds, cutAfterPointIds = noCuts, streetRoutes, trackSegments, partialTrack = false, gpsPosition, accommodations = noAccommodations, startAccommodationId, endAccommodationId, interactionMode = 'info', onPointAction, onDrawPath, liveStatus, onUndoLast, researchNotes = noResearchNotes, researchPoints, onOpenResearchNote }: {
+export default function RouteMap({ points, allPoints, selectedPointIds, cutAfterPointIds = noCuts, streetRoutes, trackSegments, partialTrack = false, gpsPosition, accommodations = noAccommodations, startAccommodationId, endAccommodationId, interactionMode = 'info', onPointAction, onDrawPath, liveStatus, onUndoLast, focusedPointId, researchNotes = noResearchNotes, researchPoints, onOpenResearchNote }: {
   points: Routepoint[]
   allPoints?: Routepoint[]
   selectedPointIds?: string[]
@@ -34,6 +35,7 @@ export default function RouteMap({ points, allPoints, selectedPointIds, cutAfter
   onDrawPath?: (path: Coordinates[]) => void
   liveStatus?: string
   onUndoLast?: () => void
+  focusedPointId?: string
   researchNotes?: ResearchNote[]
   researchPoints?: Routepoint[]
   onOpenResearchNote?: (note: ResearchNote) => void
@@ -142,7 +144,7 @@ export default function RouteMap({ points, allPoints, selectedPointIds, cutAfter
       const selected = chosenIds.has(point.id) && !isRoutepointDimmed(point, chosenIds)
       const number = chainIndexes.get(point.id)
       const dimmed = isRoutepointDimmed(point, chosenIds)
-      const markerClass = `route-number-icon ${dimmed ? 'route-point-dimmed' : ''} ${point.status === 'parked' ? 'route-point-parked' : ''}`
+      const markerClass = `route-number-icon ${dimmed ? 'route-point-dimmed' : ''} ${point.status === 'parked' ? 'route-point-parked' : ''} ${point.id === focusedPointId ? 'route-point-focused' : ''}`
       const popup = document.createElement('div')
       popup.className = 'route-popup'
       const title = document.createElement('strong')
@@ -151,12 +153,19 @@ export default function RouteMap({ points, allPoints, selectedPointIds, cutAfter
       description.textContent = `Warum bin ich hier? ${point.description || 'Beschreibung noch offen.'}`
       const coordinatesText = document.createElement('p')
       coordinatesText.textContent = `${point.lat}, ${point.lon} · ${point.stayMinutes} Min.${point.status === 'parked' ? ' · Geparkt' : ''}`
+      const surfaceText = document.createElement('p')
+      surfaceText.textContent = `Belag: ${roadSurfaceLabels[point.roadSurface ?? 'unknown']}${point.roadConditionNote ? ` · ${point.roadConditionNote}` : ''}${roadSurfaceWarning(point) ? ` · ${roadSurfaceWarning(point)}` : ''}`
       const link = document.createElement('a')
       link.href = mapsCheckUrl(point)
       link.target = '_blank'
       link.rel = 'noopener noreferrer'
       link.textContent = 'Google Maps · Maps-Check'
-      popup.append(title, description, coordinatesText, link)
+      popup.append(title, description, coordinatesText, surfaceText, link)
+      if (point.sourceUrl) {
+        const source = document.createElement('a')
+        source.href = point.sourceUrl; source.target = '_blank'; source.rel = 'noopener noreferrer'; source.textContent = 'Quelle öffnen'
+        popup.append(document.createElement('br'), source)
+      }
       const button = (label: string, action: PointAction) => {
         const element = document.createElement('button')
         element.type = 'button'
@@ -197,7 +206,14 @@ export default function RouteMap({ points, allPoints, selectedPointIds, cutAfter
     }
     if (coordinates.length === 1) instance.setView(coordinates[0]!, 12, { animate: false })
     else if (coordinates.length > 1) instance.fitBounds(L.latLngBounds(coordinates), { padding: [35, 35], maxZoom: 13, animate: false })
-  }, [points, mappedPoints, chosenIds, cutAfterPointIds, streetRoutes, invalid, trackSegments, partialTrack, accommodations, startAccommodationId, endAccommodationId, sketch, interactionMode, regions, showResearchRegions])
+  }, [points, mappedPoints, chosenIds, cutAfterPointIds, streetRoutes, invalid, trackSegments, partialTrack, accommodations, startAccommodationId, endAccommodationId, sketch, interactionMode, regions, showResearchRegions, focusedPointId])
+
+  useEffect(() => {
+    if (sketch || !focusedPointId || !map.current) return
+    const point = mappedPoints.find((item) => item.id === focusedPointId)
+    if (!point) return
+    map.current.flyTo([point.lat, point.lon], Math.max(map.current.getZoom(), 12), { duration: 0.6 })
+  }, [focusedPointId, mappedPoints, sketch])
 
   useEffect(() => {
     const instance = map.current
@@ -297,7 +313,7 @@ export default function RouteMap({ points, allPoints, selectedPointIds, cutAfter
     <section className="route-map-panel" aria-label="Kartenübersicht">
       <div className="map-mode-controls"><label>Kartenmodus<select value={mode} onChange={(event) => setMode(event.target.value === 'offline' ? 'offline' : event.target.value === 'online' ? 'online' : 'auto')}><option value="auto">Automatisch</option><option value="offline">Offline-Skizze</option><option value="online">Online-Karte</option></select></label><label>Kartensprache<select value={tileSource} onChange={(event) => { setTileSource(event.target.value === 'local' ? 'local' : 'de'); setTileError(false) }}><option value="de">Deutsch (OSM.de)</option><option value="local">Lokal (OSM.org)</option></select></label></div>
       {researchNotes.length > 0 && <div className="map-region-toggle"><button type="button" className="button secondary small" aria-pressed={showResearchRegions} onClick={() => setShowResearchRegions((value) => !value)}>Notiz-Regionen · {showResearchRegions ? 'Ein' : 'Aus'}</button></div>}
-      {invalid ? <p className="notice error" role="alert">Karte nicht darstellbar: Ein Ziel hat ungültige GPS-Koordinaten. Bitte im Ziele-Pool korrigieren.</p> : <><div hidden={sketch}><div className={`route-map ${interactionMode === 'draw' ? 'route-map-drawing' : ''}`} ref={container} role="region" aria-label="Interaktive Routenkarte" /></div>{sketch && <OfflineRouteSvg points={mappedPoints} routePoints={points} selectedPointIds={[...chosenIds]} cutAfterPointIds={cutAfterPointIds} {...(streetRoutes ? { streetRoutes } : {})} interactionMode={interactionMode} {...(onPointAction ? { onPointAction } : {})} {...(onDrawPath ? { onDrawPath } : {})} accommodations={accommodations} {...(startAccommodationId ? { startAccommodationId } : {})} {...(endAccommodationId ? { endAccommodationId } : {})} {...(trackSegments ? { trackSegments } : {})} partialTrack={partialTrack} {...(gpsPosition ? { gpsPosition } : {})} researchNotes={researchNotes} researchPoints={regionPoints} showResearchRegions={showResearchRegions} {...(onOpenResearchNote ? { onOpenResearchNote } : {})} />}{mappedPoints.length < visiblePoints.length && <p className="feedback">Ziele ohne gültige GPS-Koordinaten wurden aus der Karte ausgelassen.</p>}</>}
+      {invalid ? <p className="notice error" role="alert">Karte nicht darstellbar: Ein Ziel hat ungültige GPS-Koordinaten. Bitte im Ziele-Pool korrigieren.</p> : <><div hidden={sketch}><div className={`route-map ${interactionMode === 'draw' ? 'route-map-drawing' : ''}`} ref={container} role="region" aria-label="Interaktive Routenkarte" /></div>{sketch && <OfflineRouteSvg points={mappedPoints} routePoints={points} selectedPointIds={[...chosenIds]} cutAfterPointIds={cutAfterPointIds} {...(focusedPointId ? { focusedPointId } : {})} {...(streetRoutes ? { streetRoutes } : {})} interactionMode={interactionMode} {...(onPointAction ? { onPointAction } : {})} {...(onDrawPath ? { onDrawPath } : {})} accommodations={accommodations} {...(startAccommodationId ? { startAccommodationId } : {})} {...(endAccommodationId ? { endAccommodationId } : {})} {...(trackSegments ? { trackSegments } : {})} partialTrack={partialTrack} {...(gpsPosition ? { gpsPosition } : {})} researchNotes={researchNotes} researchPoints={regionPoints} showResearchRegions={showResearchRegions} {...(onOpenResearchNote ? { onOpenResearchNote } : {})} />}{mappedPoints.length < visiblePoints.length && <p className="feedback">Ziele ohne gültige GPS-Koordinaten wurden aus der Karte ausgelassen.</p>}</>}
       {liveStatus && <div className="map-live-status" role="status"><span>{liveStatus}</span><button type="button" className="button secondary small" disabled={!onUndoLast} onClick={onUndoLast}>↩️ Letzten zurück</button></div>}
       <div className={`map-notice ${!online || tileError ? 'map-unavailable' : ''}`} role="status"><MapPin size={17} aria-hidden="true" /><p>Kartenkacheln nur online – Reihenfolge &amp; Koordinaten bleiben offline verfügbar{tileError && online ? '. Kartenkacheln konnten nicht geladen werden.' : ''}</p>
         {tileError && online && <button className="button secondary small" onClick={() => { setTileError(false); tiles.current?.redraw() }}>Kacheln erneut laden</button>}

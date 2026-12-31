@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { ArrowLeft, Printer } from 'lucide-react'
 import type { Accommodation, CountryInfo, Routepoint, Stage, Trip } from '../types/tour'
+import { RoadSurfaceBadge } from './RoadSurfaceBadge'
 import { accommodationTypeLabels, bookingStatusLabels, categoryLabels, formatDate, formatKm as km, formatMinutes, stagePoints } from '../lib/format'
 import { calculateArrival, checkSunset, formatArrivalTime } from '../lib/sunset'
 import { canonicalCountryCode } from '../db/countries'
@@ -47,7 +48,7 @@ export function RoadbookPrint({ trip, stages, points, accommodations, countries,
           </div>
           {stage.type === 'ferry' && <div className="roadbook-ferry"><h3>Fährdaten</h3>{stage.ferry ? <><p><strong>{stage.ferry.operator}</strong> · {stage.ferry.route}</p><p>Check-in: {stage.ferry.checkInTime ?? 'Offen'} · Abfahrt: {stage.ferry.departureTime ?? 'Offen'} · Ticket-Nr.: <strong>{stage.ferry.ticketNumber ?? 'Offen'}</strong></p><p className="roadbook-preserve">{stage.ferry.notes}</p></> : <p>Fährdaten noch ergänzen.</p>}</div>}
           <h3 className="roadbook-table-title">Routenpunkte · Warum bin ich hier / Was gibt es zu sehen?</h3>
-          {selected.length ? <table className="roadbook-points"><thead><tr><th>Ziel</th><th>GPS lat / lon</th><th>Verweildauer</th><th>Warum bin ich hier / Was gibt es zu sehen?</th></tr></thead><tbody>{selected.map((point, index) => <tr key={`${point.id}-${index}`}><td><strong>{index + 1}. {point.name}</strong><br /><small>{categoryLabels[point.category]}</small></td><td>{point.lat}, {point.lon}</td><td>{point.stayMinutes} Min.</td><td className="roadbook-preserve">{point.description || 'Noch keine Beschreibung.'}</td></tr>)}</tbody></table> : <p>Keine Routenpunkte zugeordnet.</p>}
+          {selected.length ? <table className="roadbook-points"><thead><tr><th>Ziel</th><th>GPS lat / lon</th><th>Verweildauer</th><th>Warum bin ich hier / Was gibt es zu sehen?</th></tr></thead><tbody>{selected.map((point, index) => <tr key={`${point.id}-${index}`}><td><strong>{index + 1}. {point.name}</strong><br /><small>{categoryLabels[point.category]}</small><br /><RoadSurfaceBadge point={point} /></td><td>{point.lat}, {point.lon}</td><td>{point.stayMinutes} Min.</td><td className="roadbook-preserve">{point.description || 'Noch keine Beschreibung.'}</td></tr>)}</tbody></table> : <p>Keine Routenpunkte zugeordnet.</p>}
           {selected.length !== stage.routepointIds.length && <p className="roadbook-caution">Achtung: Eine Zielzuordnung fehlt in der Datenbank.</p>}
           {stage.notes && <div className="roadbook-notes"><h3>Etappennotizen</h3><p>{stage.notes}</p></div>}
         </section>

@@ -105,7 +105,7 @@ export interface StreetRouteCache {
 export interface PearlChainStreetRouting {
   defaultProfile: StreetRoutingProfileId
   defaultAvoid: StreetRoutingAvoidOptions
-  legOverrides: Record<string, { profile?: StreetRoutingProfileId }>
+  legOverrides: Record<string, { profile?: StreetRoutingProfileId; avoid?: StreetRoutingAvoidOptions }>
   routes: Record<string, StreetRouteCache>
 }
 
@@ -244,6 +244,10 @@ export interface Routepoint {
   links: { label: string; url: string }[]
   wikipediaUrl?: string
   googleMapsUrl?: string
+  roadSurface?: 'asphalt' | 'mixed' | 'gravel' | 'unknown'
+  roadConditionNote?: string
+  sourceUrl?: string
+  sourceYear?: number
 }
 
 export type ChecklistGroup = 'moto_check' | 'documents' | 'tech' | 'clothing' | 'camping' | 'hygiene' | 'food' | 'other'

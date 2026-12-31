@@ -1,7 +1,7 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowDown, ArrowUp, Check, Save, Scissors, WandSparkles } from 'lucide-react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { ArrowDown, ArrowUp, Check, GripVertical, LoaderCircle, Save, Scissors, WandSparkles } from 'lucide-react'
 import type { PearlChainPlan, ResearchNote, Routepoint, Stage, StageCuttingOptions, StreetRoutingProfileId, Trip } from '../types/tour'
-import { estimatedRoadKm, isRoutepointDimmed, mapsCheckUrl, nearestNeighbor, sortPointsAlongCorridor, validCoordinates } from '../lib/geo'
+import { estimatedRoadKm, insertCheapest, isRoutepointDimmed, mapsCheckUrl, movePointAfter, nearestNeighbor, sortPointsAlongCorridor, validCoordinates } from '../lib/geo'
 import { addCalendarDays, automaticCuts, expandRoundtrip, previewDays, reversePearlChain } from '../lib/stageCutter'
 import { formatDate, formatKm as km, formatMinutes } from '../lib/format'
 import { formatArrivalTime, timeMinutes } from '../lib/sunset'
@@ -13,6 +13,7 @@ import {
   createDefaultStreetRouting, createStreetRouteCache, getCurrentStreetRoute, getStreetLegSettings,
   routeStreetLeg, STREET_ROUTING_AVOID_PRESETS, STREET_ROUTING_PROFILES, streetLegKey,
 } from '../lib/streetRouting'
+import { RoadSurfaceBadge } from './RoadSurfaceBadge'
 
 const RouteMap = lazy(() => import('./RouteMap'))
 const defaultOptions: StageCuttingOptions = {
@@ -20,7 +21,7 @@ const defaultOptions: StageCuttingOptions = {
   departureTime: '09:00', sunsetTime: '18:43', sunsetBufferMinutes: 30,
 }
 const corridorOptions = [25, 50, 80, 120, 150]
-const visitDurations = [15, 30, 60, 90, 120]
+const visitDurations = [0, 15, 30, 45, 60, 90, 120, 180, 240]
 
 type MapMode = 'info' | 'tap' | 'draw'
 type MapSize = 'half' | 'large' | 'full'
@@ -43,8 +44,16 @@ export function PearlChain({ trip, points, stages, onPlan, gpsPosition, onOpenRe
   const [corridorKm, setCorridorKm] = useState(50)
   const [liveUndo, setLiveUndo] = useState<PearlChainPlan | null>(null)
   const [routingProgress, setRoutingProgress] = useState<{ done: number; total: number } | null>(null)
+  const [insertMode, setInsertMode] = useState<'optimal' | 'end' | 'after'>('optimal')
+  const [insertAfterId, setInsertAfterId] = useState('')
+  const [focusedPointId, setFocusedPointId] = useState('')
+  const [routingLegKey, setRoutingLegKey] = useState('')
+  const [draggedId, setDraggedId] = useState('')
+  const [dropIndex, setDropIndex] = useState<number | null>(null)
   const routingAbort = useRef<AbortController | null>(null)
-  useEffect(() => () => routingAbort.current?.abort(), [])
+  const legAbort = useRef<AbortController | null>(null)
+  const touchDragId = useRef('')
+  useEffect(() => () => { routingAbort.current?.abort(); legAbort.current?.abort() }, [])
   const byId = useMemo(() => new Map(points.map((point) => [point.id, point])), [points])
   const ordered = useMemo(() => plan.pointIds.flatMap((id) => { const point = byId.get(id); return point ? [point] : [] }), [byId, plan.pointIds])
   const displayOrdered = useMemo(() => expandRoundtrip(ordered, !!plan.roundtripToStart), [ordered, plan.roundtripToStart])
@@ -56,6 +65,7 @@ export function PearlChain({ trip, points, stages, onPlan, gpsPosition, onOpenRe
   }, [ordered, displayOrdered, plan])
   const startId = plan.startPointId ?? plan.pointIds[0] ?? ''
   const totalKm = preview.days.reduce((sum, day) => sum + day.distanceKm, 0)
+  const gravelStops = ordered.filter((point) => point.roadSurface === 'gravel')
 
   function update(next: PearlChainPlan, feedback = '') {
     setDraftPlan(next)
@@ -70,21 +80,33 @@ export function PearlChain({ trip, points, stages, onPlan, gpsPosition, onOpenRe
     if (next.endPointId && (!ids.includes(next.endPointId) || next.endPointId === ids[0])) delete next.endPointId
     update(next, 'Reihenfolge / Auswahl geändert. Schnittmarken zurückgesetzt; danach erneut in Tage schneiden.')
   }
-  function togglePoint(id: string) {
+  function togglePoint(id: string, fromMap = false) {
     if (!plan.pointIds.includes(id) && byId.get(id)?.status === 'parked') {
       setError('Dieses Ziel ist geparkt. Erst im Info-Modus aktivieren, dann in die Kette aufnehmen.')
       return
     }
     if (plan.pointIds.includes(id)) changeOrder(plan.pointIds.filter((value) => value !== id))
     else {
-      const ids = [...plan.pointIds]
-      ids.splice(plan.endPointId ? Math.max(0, ids.length - 1) : ids.length, 0, id)
-      changeOrder(ids)
+      const point = byId.get(id)
+      if (!point) return
+      if (fromMap && insertMode === 'optimal') {
+        changeOrder(insertCheapest(ordered, point, { ...(startId ? { startPointId: startId } : {}), ...(plan.endPointId ? { endPointId: plan.endPointId } : {}), roundtrip: !!plan.roundtripToStart }).map((item) => item.id))
+      } else if (fromMap && insertMode === 'after' && insertAfterId && plan.pointIds.includes(insertAfterId)) {
+        changeOrder(movePointAfter([...ordered, point], point.id, insertAfterId).map((item) => item.id))
+      } else {
+        const ids = [...plan.pointIds]
+        ids.splice(plan.endPointId ? Math.max(0, ids.length - 1) : ids.length, 0, id)
+        changeOrder(ids)
+      }
     }
   }
   function tapPoint(point: Routepoint) {
     setLiveUndo(plan)
-    togglePoint(point.id)
+    togglePoint(point.id, true)
+  }
+  function focusPoint(point: Routepoint) {
+    setFocusedPointId(point.id)
+    setExpandedId(point.id)
   }
   function endpoint(id: string, field: 'startPointId' | 'endPointId') {
     const ids = plan.pointIds.filter((value) => value !== id)
@@ -106,6 +128,40 @@ export function PearlChain({ trip, points, stages, onPlan, gpsPosition, onOpenRe
     const id = ids.splice(index, 1)[0]!
     ids.splice(target, 0, id)
     changeOrder(ids)
+  }
+  function moveToIndex(id: string, targetIndex: number) {
+    const ids = [...plan.pointIds]
+    const source = ids.indexOf(id)
+    const fixedStart = ids.indexOf(startId)
+    const fixedEnd = plan.endPointId ? ids.indexOf(plan.endPointId) : ids.length
+    if (source < 0 || [startId, plan.endPointId].includes(id) || targetIndex <= fixedStart || targetIndex > fixedEnd) return
+    ids.splice(source, 1)
+    const insertionIndex = source < targetIndex ? targetIndex - 1 : targetIndex
+    ids.splice(Math.max(0, Math.min(insertionIndex, ids.length)), 0, id)
+    changeOrder(ids)
+  }
+  function startTouchDrag(event: ReactPointerEvent<HTMLButtonElement>, id: string) {
+    if (event.pointerType !== 'touch') return
+    event.preventDefault()
+    touchDragId.current = id
+    setDraggedId(id)
+    event.currentTarget.setPointerCapture(event.pointerId)
+  }
+  function updateTouchDrop(event: ReactPointerEvent<HTMLButtonElement>) {
+    if (!touchDragId.current) return
+    const target = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>('[data-chain-index]')
+    const index = Number(target?.dataset.chainIndex)
+    if (Number.isInteger(index)) setDropIndex(index)
+  }
+  function finishTouchDrag(event: ReactPointerEvent<HTMLButtonElement>) {
+    const id = touchDragId.current
+    if (!id) return
+    const target = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>('[data-chain-index]')
+    const index = Number(target?.dataset.chainIndex)
+    if (Number.isInteger(index)) moveToIndex(id, index)
+    touchDragId.current = ''
+    setDraggedId('')
+    setDropIndex(null)
   }
   function sort() {
     try {
@@ -173,9 +229,61 @@ export function PearlChain({ trip, points, stages, onPlan, gpsPosition, onOpenRe
     const routing = plan.streetRouting ?? createDefaultStreetRouting()
     const key = streetLegKey(fromId, toId)
     const legOverrides = { ...routing.legOverrides }
-    if (value) legOverrides[key] = { profile: value as StreetRoutingProfileId }
-    else delete legOverrides[key]
-    updateRouting({ ...routing, legOverrides }, 'Abschnittsprofil geändert; nur dieser Straßenabschnitt wird bei Bedarf neu berechnet.')
+    const current = legOverrides[key] ?? {}
+    if (value) legOverrides[key] = { ...current, profile: value as StreetRoutingProfileId }
+    else {
+      const rest = { ...current }
+      delete rest.profile
+      if (rest.avoid) legOverrides[key] = rest
+      else delete legOverrides[key]
+    }
+    const nextRouting = { ...routing, legOverrides }
+    const nextPlan = { ...plan, streetRouting: nextRouting }
+    update(nextPlan, 'Abschnittsprofil geändert; dieser Straßenabschnitt wird neu berechnet.')
+    void recalculateLeg(fromId, toId, nextRouting, nextPlan)
+  }
+  function setLegAvoid(fromId: string, toId: string, field: keyof NonNullable<PearlChainPlan['streetRouting']>['defaultAvoid'], value: boolean) {
+    const routing = plan.streetRouting ?? createDefaultStreetRouting()
+    const key = streetLegKey(fromId, toId)
+    const legOverrides = { ...routing.legOverrides }
+    const currentAvoid = { ...(legOverrides[key]?.avoid ?? routing.defaultAvoid), [field]: value }
+    legOverrides[key] = { ...legOverrides[key], avoid: currentAvoid }
+    const nextRouting = { ...routing, legOverrides }
+    const nextPlan = { ...plan, streetRouting: nextRouting }
+    update(nextPlan, 'Abschnitts-Vermeiden geändert; dieser Straßenabschnitt wird neu berechnet.')
+    void recalculateLeg(fromId, toId, nextRouting, nextPlan)
+  }
+  async function recalculateLeg(fromId: string, toId: string, routing: NonNullable<PearlChainPlan['streetRouting']>, basePlan: PearlChainPlan) {
+    legAbort.current?.abort()
+    if (!navigator.onLine) {
+      setMessage('Offline: geschätzte Distanz und Fahrzeit mit dem neuen Abschnittsprofil werden angezeigt.')
+      return
+    }
+    const from = displayOrdered.find((point) => point.id === fromId) ?? byId.get(fromId)
+    const to = displayOrdered.find((point) => point.id === toId) ?? byId.get(toId)
+    if (!from || !to || !validCoordinates(from) || !validCoordinates(to)) {
+      setError('Abschnitt kann nicht neu berechnet werden: Ziel oder GPS-Koordinaten fehlen.')
+      return
+    }
+    const controller = new AbortController()
+    legAbort.current = controller
+    const key = streetLegKey(fromId, toId)
+    setRoutingLegKey(key); setError('')
+    try {
+      const settings = getStreetLegSettings(routing, fromId, toId)
+      const result = await routeStreetLeg(from, to, settings.profile, settings.avoid, { signal: controller.signal })
+      if (controller.signal.aborted) return
+      const nextRouting = { ...routing, routes: { ...routing.routes, [key]: createStreetRouteCache(from, to, settings.profile, settings.avoid, result) } }
+      const nextPlan = { ...basePlan, streetRouting: nextRouting }
+      await savePearlChain(trip.id, nextPlan)
+      if (controller.signal.aborted) return
+      setDraftPlan(nextPlan); setDirty(false)
+      setMessage(`${from.name} → ${to.name}: Straßenroute, Karte und Fahrzeit aktualisiert.${result.note ? ` ${result.note}` : ''}`)
+    } catch (reason) {
+      if (!controller.signal.aborted) setError(`Abschnitt ${from.name} → ${to.name} konnte nicht neu berechnet werden: ${reason instanceof Error ? reason.message : String(reason)}`)
+    } finally {
+      if (legAbort.current === controller) { legAbort.current = null; setRoutingLegKey('') }
+    }
   }
   async function save() {
     setBusy(true); setError('')
@@ -259,11 +367,12 @@ export function PearlChain({ trip, points, stages, onPlan, gpsPosition, onOpenRe
             </div>
             {mapMode === 'draw' && <label className="corridor-control"><span>Magnet-Korridor</span><input type="range" min="0" max={corridorOptions.length - 1} step="1" value={corridorOptions.indexOf(corridorKm)} aria-label="Magnet-Korridor in Kilometern" onChange={(event) => setCorridorKm(corridorOptions[Number(event.target.value)]!)} /><output>{corridorKm} km</output><small>25 · 50 · 80 · 120 · 150 km</small></label>}
           </div>
-          <Suspense fallback={<p className="page-hint" role="status">Karte wird geöffnet …</p>}><RouteMap points={displayOrdered} allPoints={points} selectedPointIds={plan.pointIds} cutAfterPointIds={plan.cutAfterPointIds} streetRoutes={mapRoutes} interactionMode={mapMode} researchNotes={trip.researchNotes ?? []} researchPoints={points} {...(onOpenResearchNote ? { onOpenResearchNote } : {})} onPointAction={(point, action) => { void mapAction(point, action) }} onDrawPath={applyDrawnPath} {...(liveStatus ? { liveStatus } : {})} {...(liveStatus && liveUndo ? { onUndoLast: () => { update(liveUndo, 'Letzte Karten-Auswahl zurückgenommen.'); setLiveUndo(null) } } : {})} {...(gpsPosition ? { gpsPosition } : {})} /></Suspense>
+          <Suspense fallback={<p className="page-hint" role="status">Karte wird geöffnet …</p>}><RouteMap points={displayOrdered} allPoints={points} selectedPointIds={plan.pointIds} cutAfterPointIds={plan.cutAfterPointIds} streetRoutes={mapRoutes} interactionMode={mapMode} focusedPointId={focusedPointId} researchNotes={trip.researchNotes ?? []} researchPoints={points} {...(onOpenResearchNote ? { onOpenResearchNote } : {})} onPointAction={(point, action) => { void mapAction(point, action) }} onDrawPath={applyDrawnPath} {...(liveStatus ? { liveStatus } : {})} {...(liveStatus && liveUndo ? { onUndoLast: () => { update(liveUndo, 'Letzte Karten-Auswahl zurückgenommen.'); setLiveUndo(null) } } : {})} {...(gpsPosition ? { gpsPosition } : {})} /></Suspense>
         </div>
         <section className="panel pearl-list-panel" aria-label="Sortierbare Perlenkette">
           <div className="section-title"><h2>Deine Perlenkette</h2><span className="badge">{km(totalKm)} km geplant</span></div>
           <div className="manager-toolbar pearl-list-toolbar"><button type="button" className="button secondary small" aria-pressed={compact} onClick={() => setCompact(true)}>Kompakt</button><button type="button" className="button secondary small" aria-pressed={!compact} onClick={() => setCompact(false)}>Detail</button><button type="button" className="button secondary small" onClick={() => { void reverseAndSave() }}>🔄 Reihenfolge umkehren</button></div>
+          {gravelStops.length > 0 && <p className="notice error" role="alert">Schotter-/Offroad-Warnung in der Tour: {gravelStops.map((point) => point.name).join(', ')}. Aktuellen Belag und Zufahrt prüfen.</p>}
           <section className="street-routing-controls" aria-label="Straßenrouting">
             <button type="button" className="button primary" disabled={displayOrdered.length < 2 || !!preview.error} onClick={() => { void calculateStreetRoutes() }}>🛣️ Echte Straßenroute berechnen</button>
             <label className="story-field">Standardprofil<select value={streetRouting.defaultProfile} onChange={(event) => {
@@ -286,6 +395,7 @@ export function PearlChain({ trip, points, stages, onPlan, gpsPosition, onOpenRe
           <label className="story-consent roundtrip-option"><input type="checkbox" checked={!!plan.roundtripToStart} onChange={(event) => update({ ...plan, roundtripToStart: event.target.checked, cutAfterPointIds: [] }, event.target.checked ? 'Rundreise aktiviert: Startpunkt wird am Ende als Heimkehr ergänzt.' : 'Rundreise deaktiviert.')} /><span>Rundreise: Zum Startpunkt zurückkehren</span></label>
           <button type="button" className="button secondary chain-sort" disabled={ordered.length < 2} onClick={sort}><WandSparkles size={17} aria-hidden="true" />Perlenkette geografisch sortieren</button>
           <p className="page-hint">Nearest Neighbor: jeweils das geografisch nächste freie Ziel. Start und festes Ziel bleiben erhalten; keine Garantie für die kürzeste oder tatsächlich befahrbare Route.</p>
+          <div className="chain-insert-mode"><label className="story-field">Ziele neu aufnehmen<select value={insertMode} onChange={(event) => setInsertMode(event.target.value as typeof insertMode)}><option value="optimal">Optimal (kleinster Umweg)</option><option value="end">Ans Ende</option><option value="after">Nach Ziel…</option></select></label>{insertMode === 'after' && <label className="story-field">Vorgänger<select value={insertAfterId} onChange={(event) => setInsertAfterId(event.target.value)}><option value="">Vorgänger wählen</option>{ordered.filter((point) => point.id !== plan.endPointId).map((point, index) => <option key={point.id} value={point.id}>Nach #{String(index + 1).padStart(2, '0')} · {point.name}</option>)}</select></label>}<p className="page-hint">Gilt für neue Ziele, die du im Karten-Tippmodus aufnimmst.</p></div>
           {!ordered.length && <p className="empty-state">Oben Ziele auswählen oder zuerst im Ziele-Pool anlegen / importieren.</p>}
           <ol className={`pearl-list ${compact ? 'is-compact' : 'is-detail'}`}>{displayOrdered.map((point, index) => {
             const previous = displayOrdered[index - 1]
@@ -293,16 +403,20 @@ export function PearlChain({ trip, points, stages, onPlan, gpsPosition, onOpenRe
             const legKm = route?.distanceKm ?? (previous && validCoordinates(previous) && validCoordinates(point) ? estimatedRoadKm(previous, point) : undefined)
             const legSettings = previous ? getStreetLegSettings(streetRouting, previous.id, point.id) : undefined
             const legOverride = previous ? streetRouting.legOverrides[streetLegKey(previous.id, point.id)] : undefined
+            const estimatedSpeed = legOverride?.profile ? STREET_ROUTING_PROFILES[legOverride.profile].speedKmh : plan.options.averageSpeedKmh
             const cut = plan.cutAfterPointIds.includes(point.id)
             const cutDayNumber = displayOrdered.slice(0, index + 1).filter((item) => plan.cutAfterPointIds.includes(item.id)).length
             const isReturn = point.id.endsWith('::roundtrip')
             const dimmed = isRoutepointDimmed(point, new Set(plan.pointIds))
-            return <li key={`${point.id}-${index}`} className={dimmed ? 'pearl-point-dimmed' : ''}>
-              {previous && <div className="pearl-leg">{legKm === undefined ? 'Verbindung nicht schätzbar: GPS prüfen.' : route ? `↳ ${km(legKm)} km Straße · ${formatMinutes(legKm / STREET_ROUTING_PROFILES[route.profile].speedKmh * 60)} Fahrzeit · echt (${route.engine === 'osrm' ? 'OSRM' : route.engine === 'brouter_builtin' ? 'BRouter-Standardprofil' : 'BRouter'})${route.engine === 'osrm' ? ' · ohne BRouter-Ortsvermeidung' : route.engine === 'brouter_builtin' ? ' · ohne Remote-Profil-Vermeidung' : ''}` : `↳ ~${km(legKm)} km Luftlinie × 1,35 · ${formatMinutes(legKm / plan.options.averageSpeedKmh * 60)} Fahrzeit (geschätzt)`}<label className="leg-profile-picker">Abschnittsprofil<select aria-label={`Profil ${previous.name} nach ${point.name}`} value={legOverride?.profile ?? ''} onChange={(event) => setLegProfile(previous.id, point.id, event.target.value)}><option value="">Standard · {STREET_ROUTING_PROFILES[legSettings!.profile].label}</option>{Object.entries(STREET_ROUTING_PROFILES).map(([id, profile]) => <option key={id} value={id}>{profile.label} · {profile.speedKmh} km/h</option>)}</select></label></div>}
-              <div className="pearl-compact-row"><span className="pearl-number">#{String(index + 1).padStart(2, '0')} ·</span><button type="button" className="pearl-name-button" onClick={() => setExpandedId(expandedId === point.id ? '' : point.id)} aria-expanded={!compact || expandedId === point.id}>{point.name}{isReturn ? ' · Heimkehr' : ''}{point.status === 'parked' ? ' · Geparkt' : ''}</button>
-                <span className="pearl-stay-label">Aufenthalt: {point.stayMinutes} Min.</span>
+            return <li key={`${point.id}-${index}`} data-chain-index={index} className={`${dimmed ? 'pearl-point-dimmed' : ''} ${dropIndex === index ? 'pearl-drop-before' : ''}`} onDragOver={(event) => { if (draggedId && draggedId !== point.id) { event.preventDefault(); setDropIndex(index) } }} onDrop={(event) => { event.preventDefault(); const dragged = event.dataTransfer.getData('text/plain') || draggedId; const ids = [...plan.pointIds]; const source = ids.indexOf(dragged); const fixedStart = ids.indexOf(startId); const fixedEnd = plan.endPointId ? ids.indexOf(plan.endPointId) : ids.length; if (source >= 0 && ![startId, plan.endPointId].includes(dragged) && index > fixedStart && index <= fixedEnd) { ids.splice(source, 1); ids.splice(Math.max(0, Math.min(index > source ? index - 1 : index, ids.length)), 0, dragged); changeOrder(ids) } setDraggedId(''); setDropIndex(null) }}>
+              {previous && <div className="pearl-leg">{routingLegKey === streetLegKey(previous.id, point.id) && <LoaderCircle className="routing-leg-spinner" size={14} aria-label="Abschnitt wird neu berechnet" />} {legKm === undefined ? 'Verbindung nicht schätzbar: GPS prüfen.' : route ? `↳ ${km(legKm)} km Straße · ${formatMinutes(legKm / STREET_ROUTING_PROFILES[route.profile].speedKmh * 60)} Fahrzeit · echt (${route.engine === 'osrm' ? 'OSRM' : route.engine === 'brouter_builtin' ? 'BRouter-Standardprofil' : 'BRouter'})${route.engine === 'osrm' ? ' · ohne BRouter-Ortsvermeidung' : route.engine === 'brouter_builtin' ? ' · ohne Remote-Profil-Vermeidung' : ''}` : `↳ ~${km(legKm)} km Luftlinie × 1,35 · ${formatMinutes(legKm / estimatedSpeed * 60)} Fahrzeit (${estimatedSpeed} km/h geschätzt)`}<label className="leg-profile-picker">Abschnittsprofil<select aria-label={`Profil ${previous.name} nach ${point.name}`} value={legOverride?.profile ?? ''} onChange={(event) => setLegProfile(previous.id, point.id, event.target.value)}><option value="">Standard · {STREET_ROUTING_PROFILES[legSettings!.profile].label}</option>{Object.entries(STREET_ROUTING_PROFILES).map(([id, profile]) => <option key={id} value={id}>{profile.label} · {profile.speedKmh} km/h</option>)}</select></label><details className="leg-avoid-picker"><summary>Vermeiden…</summary><div>{([
+                ['avoidMotorways', 'Autobahnen'], ['avoidToll', 'Maut'], ['avoidFerries', 'Fähren'], ['avoidUnpaved', 'Schotter'], ['avoidTownsAndSignals', 'Orte / Ampeln'],
+              ] as const).map(([field, label]) => <label key={field}><input type="checkbox" checked={legSettings!.avoid[field]} onChange={(event) => setLegAvoid(previous.id, point.id, field, event.target.checked)} />{label}</label>)}</div></details></div>}
+              <div className="pearl-compact-row"><button type="button" className="pearl-number" aria-label={`Karte auf ${point.name} zentrieren`} onClick={() => focusPoint(point)}>#{String(index + 1).padStart(2, '0')}</button><button type="button" className="pearl-name-button" onClick={() => { focusPoint(point); setExpandedId(expandedId === point.id ? '' : point.id) }} aria-expanded={!compact || expandedId === point.id}>{point.name}{isReturn ? ' · Heimkehr' : ''}{point.status === 'parked' ? ' · Geparkt' : ''}</button><RoadSurfaceBadge point={point} />
+                <select className="pearl-stay-select" aria-label={`Aufenthalt für ${point.name}`} value={point.stayMinutes} onChange={(event) => { void setStay(point, Number(event.target.value)) }}><option value={point.stayMinutes}>⏱ {point.stayMinutes}m ▾</option>{visitDurations.filter((minutes) => minutes !== point.stayMinutes).map((minutes) => <option key={minutes} value={minutes}>{minutes} Min.</option>)}</select>
                 {!isReturn && <div className="pearl-quick-actions">
-                  <div className="pearl-stay-quick" aria-label={`Verweildauer ${point.name}`}>{visitDurations.map((minutes) => <button type="button" key={minutes} className={`button secondary small ${point.stayMinutes === minutes ? 'selected' : ''}`} aria-pressed={point.stayMinutes === minutes} onClick={() => { void setStay(point, minutes) }}>{minutes}</button>)}</div>
+                  <button type="button" className="pearl-drag-handle icon-button" draggable aria-label={`${point.name} per Drag & Drop verschieben`} onDragStart={(event) => { setDraggedId(point.id); event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', point.id) }} onDragEnd={() => { setDraggedId(''); setDropIndex(null) }} onPointerDown={(event) => startTouchDrag(event, point.id)} onPointerMove={updateTouchDrop} onPointerUp={finishTouchDrag} onPointerCancel={finishTouchDrag}><GripVertical size={17} aria-hidden="true" /></button>
+                  <select className="pearl-move-select" aria-label={`${point.name} direkt verschieben`} value="" onChange={(event) => { if (event.target.value) moveToIndex(point.id, Number(event.target.value)) }}><option value="">→ Nach…</option>{plan.pointIds.map((targetId, targetIndex) => targetId !== point.id && targetId !== startId && targetIndex > plan.pointIds.indexOf(startId) && targetIndex <= (plan.endPointId ? plan.pointIds.indexOf(plan.endPointId) : plan.pointIds.length - 1) ? <option value={targetIndex} key={targetId}>Vor #{String(targetIndex + 1).padStart(2, '0')} · {byId.get(targetId)?.name}</option> : null)}{!plan.endPointId && <option value={plan.pointIds.length}>Ans Kettenende</option>}</select>
                   <button type="button" className="icon-button" disabled={!canMove(index, index - 1)} aria-label={`${point.name} nach oben`} onClick={() => move(index, index - 1)}><ArrowUp size={17} /></button>
                   <button type="button" className="icon-button" disabled={!canMove(index, index + 1)} aria-label={`${point.name} nach unten`} onClick={() => move(index, index + 1)}><ArrowDown size={17} /></button>
                   <button type="button" className="button secondary small" onClick={() => { void mapAction(point, 'park') }}>{point.status === 'parked' ? 'Aktivieren' : 'Parken'}</button>

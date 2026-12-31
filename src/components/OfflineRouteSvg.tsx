@@ -6,10 +6,12 @@ import { mapsCheckUrl, stageAccommodationConnections, validCoordinates, type Coo
 import { formatKm } from '../lib/format'
 import { streetLegKey } from '../lib/streetRouting'
 import { getResearchNoteRegion, researchRegionExtent } from '../lib/researchRegion'
+import { RoadSurfaceBadge } from './RoadSurfaceBadge'
 
-export default function OfflineRouteSvg({ points, routePoints = points, selectedPointIds, cutAfterPointIds = [], streetRoutes = [], accommodations = [], startAccommodationId, endAccommodationId, trackSegments = [], partialTrack = false, gpsPosition, interactionMode = 'info', onPointAction, onDrawPath, researchNotes = [], researchPoints = points, showResearchRegions = true, onOpenResearchNote }: {
+export default function OfflineRouteSvg({ points, routePoints = points, selectedPointIds, cutAfterPointIds = [], streetRoutes = [], accommodations = [], startAccommodationId, endAccommodationId, trackSegments = [], partialTrack = false, gpsPosition, interactionMode = 'info', onPointAction, onDrawPath, focusedPointId, researchNotes = [], researchPoints = points, showResearchRegions = true, onOpenResearchNote }: {
   points: Routepoint[]; routePoints?: Routepoint[]; selectedPointIds?: string[]; cutAfterPointIds?: string[]; streetRoutes?: StreetRouteCache[]; accommodations?: Accommodation[]; trackSegments?: TrackPoint[][]; gpsPosition?: GuardianPosition
   startAccommodationId?: string; endAccommodationId?: string; partialTrack?: boolean
+  focusedPointId?: string
   interactionMode?: 'info' | 'tap' | 'draw'; onPointAction?: (point: Routepoint, action: 'toggle' | 'park') => void; onDrawPath?: (path: { lat: number; lon: number }[]) => void
   researchNotes?: ResearchNote[]; researchPoints?: Routepoint[]; showResearchRegions?: boolean; onOpenResearchNote?: (note: ResearchNote) => void
 }) {
@@ -24,14 +26,15 @@ export default function OfflineRouteSvg({ points, routePoints = points, selected
   }) : []
   const coordinates = [...points, ...stays, ...trackSegments.flat(), ...streetRoutes.flatMap((route) => route.geometry), ...(gpsPosition ? [gpsPosition] : []), ...regions.flatMap(({ region }) => researchRegionExtent(region))]
   if (!coordinates.length) return <p className="empty-state">Noch keine GPS-Koordinaten für eine Offline-Skizze vorhanden.</p>
-  const projection = createOfflineProjection(coordinates)
+  const focus = points.find((point) => point.id === focusedPointId)
+  const projection = createOfflineProjection(coordinates, 800, 480, 48, focus)
   const line = (positions: readonly Coordinates[]) => positions.map((point) => { const p = projection.project(point); return `${p.x},${p.y}` }).join(' ')
   const selectedIds = new Set(selectedPointIds ?? routePoints.map((point) => point.id))
   const inverse = ({ x, y }: { x: number; y: number }) => {
-    const latitude = (projection.bounds.south + projection.bounds.north) / 2
+    const latitude = projection.center.lat
     const cosine = Math.max(0.0001, Math.cos(latitude * Math.PI / 180))
     const degreeKm = Math.PI * 6371.0088 / 180
-    const unwrapped = (projection.bounds.west + projection.bounds.east) / 2 + (x - projection.width / 2) / (cosine * degreeKm * projection.pixelsPerKm)
+    const unwrapped = projection.center.lon + (x - projection.width / 2) / (cosine * degreeKm * projection.pixelsPerKm)
     return { lat: latitude - (y - projection.height / 2) / (degreeKm * projection.pixelsPerKm), lon: ((unwrapped + 180) % 360 + 360) % 360 - 180 }
   }
   const svgPoint = (event: PointerEvent<SVGSVGElement>) => {
@@ -83,7 +86,7 @@ export default function OfflineRouteSvg({ points, routePoints = points, selected
       {routeLines()}
       {(!trackSegments.length || partialTrack) && stageAccommodationConnections(stays.find((stay) => stay.id === startAccommodationId), routePoints, stays.find((stay) => stay.id === endAccommodationId)).map((connection, index) => <polyline key={index} points={line(connection)} className="sketch-stay-connection" />)}
       {stays.map((stay) => { const p = projection.project(stay); const role = stay.id === startAccommodationId && stay.id === endAccommodationId ? 'Start / Ziel' : stay.id === startAccommodationId ? 'Start' : stay.id === endAccommodationId ? 'Ziel' : 'Unterkunft'; return <a key={stay.id} href={mapsCheckUrl(stay)} target="_blank" rel="noopener noreferrer" aria-label={`${role}: ${stay.name} · Maps-Check`}><g transform={`translate(${p.x},${p.y})`} className={`sketch-stay ${role === 'Start' ? 'sketch-stay-start' : role === 'Ziel' ? 'sketch-stay-end' : ''}`}><title>{`${role}: ${stay.name} · ${stay.lat}, ${stay.lon}`}</title><rect x="-18" y="-18" width="36" height="36" rx="5" /><text textAnchor="middle" dy="6">H</text></g></a> })}
-      {points.map((point, index) => { const p = projection.project(point); const dimmed = point.status === 'parked' || !selectedIds.has(point.id); const number = routePoints.findIndex((item) => item.id === point.id) + 1; return <g key={`${point.id}-${index}`} transform={`translate(${p.x},${p.y})`} className={`sketch-point ${dimmed ? 'sketch-point-dimmed' : ''}`} tabIndex={0} role="button" aria-label={`${number > 0 ? `${number}. ` : ''}${point.name}${dimmed ? ' · geparkt oder nicht ausgewählt' : ''}`} onClick={(event) => {
+      {points.map((point, index) => { const p = projection.project(point); const dimmed = point.status === 'parked' || !selectedIds.has(point.id); const number = routePoints.findIndex((item) => item.id === point.id) + 1; return <g key={`${point.id}-${index}`} transform={`translate(${p.x},${p.y})`} className={`sketch-point ${dimmed ? 'sketch-point-dimmed' : ''} ${point.id === focusedPointId ? 'sketch-point-focused' : ''}`} tabIndex={0} role="button" aria-label={`${number > 0 ? `${number}. ` : ''}${point.name}${dimmed ? ' · geparkt oder nicht ausgewählt' : ''}`} onClick={(event) => {
         event.stopPropagation()
         if (interactionMode === 'tap') onPointAction?.(point, 'toggle')
         else if (interactionMode === 'info') setInfoPointId(infoPointId === point.id ? '' : point.id)
@@ -96,7 +99,7 @@ export default function OfflineRouteSvg({ points, routePoints = points, selected
     {infoPointId && interactionMode === 'info' && (() => {
       const point = points.find((item) => item.id === infoPointId)
       if (!point) return null
-      return <div className="offline-marker-info"><strong>{point.name}</strong><p><strong>Warum bin ich hier?</strong> {point.description || 'Beschreibung noch offen.'}</p><p>{point.lat}, {point.lon} · {point.stayMinutes} Min.{point.status === 'parked' ? ' · Geparkt' : ''}</p><div className="point-actions"><button type="button" className="button secondary small" onClick={() => onPointAction?.(point, 'toggle')}>{selectedIds.has(point.id) ? 'Aus Kette entfernen' : 'In Kette aufnehmen'}</button><button type="button" className="button secondary small" onClick={() => onPointAction?.(point, 'park')}>{point.status === 'parked' ? 'Aktivieren' : 'Parken'}</button><a className="external-link" target="_blank" rel="noopener noreferrer" href={mapsCheckUrl(point)}>Maps-Check</a></div></div>
+      return <div className="offline-marker-info"><strong>{point.name}</strong><p><strong>Warum bin ich hier?</strong> {point.description || 'Beschreibung noch offen.'}</p><p>{point.lat}, {point.lon} · {point.stayMinutes} Min.{point.status === 'parked' ? ' · Geparkt' : ''}</p><RoadSurfaceBadge point={point} /><div className="point-actions"><button type="button" className="button secondary small" onClick={() => onPointAction?.(point, 'toggle')}>{selectedIds.has(point.id) ? 'Aus Kette entfernen' : 'In Kette aufnehmen'}</button><button type="button" className="button secondary small" onClick={() => onPointAction?.(point, 'park')}>{point.status === 'parked' ? 'Aktivieren' : 'Parken'}</button><a className="external-link" target="_blank" rel="noopener noreferrer" href={mapsCheckUrl(point)}>Maps-Check</a></div></div>
     })()}
     <p className="map-disclaimer">Nord oben · H = Unterkunft · Maßstab näherungsweise in Kartenmitte. Schematische Projektion, keine Navigation; echte Straßenrouten erscheinen nur, wenn lokal berechnet und gespeichert. Bei großen Gebieten und Polnähe verzerrt. GPX-Segmente werden nicht über Lücken verbunden.</p>
     {stays.length < accommodations.length && <p className="feedback">Unterkünfte ohne gültiges GPS erscheinen nicht in der Skizze.</p>}

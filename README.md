@@ -8,6 +8,14 @@ Koordinaten bleiben offline nutzbar. Standard ist **Deutsch (OSM.de)**;
 **Kartensprache → Lokal (OSM.org)** wechselt zur lokalen Beschriftung.
 Deutsche / lateinische Namen hängen von den verfügbaren Kartendaten ab.
 
+## Version 1.2.0
+
+Ziele können Straßenbelag, Zustandsnotiz, Quellenlink und Quellenjahr speichern.
+Schotter-/Offroad-Ziele werden in der Planung gewarnt; ältere Quellen werden
+nach drei Jahren als prüfbedürftig markiert. Neue Ziele lassen sich in der
+Perlenkette standardmäßig an der Stelle mit dem kleinsten Umweg einfügen.
+Abschnittsprofile berechnen geschätzte Fahrzeiten mit ihrem eigenen Tempo.
+
 ## Starten
 
 Voraussetzung: Node.js 22.12+ (oder eine andere von Vite unterstützte Version)

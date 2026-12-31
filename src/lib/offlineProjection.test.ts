@@ -39,6 +39,11 @@ describe('offline SVG projection', () => {
     expect(map.scalePixels).toBeCloseTo(map.scaleKm * map.pixelsPerKm)
     expect(map.scalePixels).toBeLessThanOrEqual(100)
   })
+  it('centers a focused marker in the offline map projection', () => {
+    const focus = { lat: 44, lon: 18 }
+    const map = createOfflineProjection([{ lat: 43, lon: 17 }, focus, { lat: 45, lon: 20 }], 800, 480, 48, focus)
+    expect(map.project(focus)).toEqual({ x: 400, y: 240 })
+  })
   it('handles the date line, repeated points and poles without an almost-worldwide box or NaN', () => {
     const map = createOfflineProjection([{ lat: 0, lon: 179 }, { lat: 0, lon: -179 }])
     expect(map.bounds.east - map.bounds.west).toBeCloseTo(2)

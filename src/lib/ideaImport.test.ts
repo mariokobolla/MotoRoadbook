@@ -15,6 +15,10 @@ describe('idea JSON import', () => {
   it('does not interpret code fences inside a valid JSON description', () => {
     expect(parseIdeaJson(JSON.stringify([{ ...idea, description: 'Eine Beschreibung mit ```Text```.' }]))[0]?.description).toBe('Eine Beschreibung mit ```Text```.')
   })
+  it('imports validated surface, source note, URL, and year metadata', () => {
+    const result = parseIdeaValues([{ ...idea, roadSurface: 'gravel', roadConditionNote: 'Lose Steine', sourceUrl: 'https://ontrip.de/report', sourceYear: '2021' }])[0]!
+    expect(result).toMatchObject({ roadSurface: 'gravel', roadConditionNote: 'Lose Steine', sourceUrl: 'https://ontrip.de/report', sourceYear: 2021 })
+  })
 
   it.each([
     ['kein JSON', /Ungültiges JSON/],
@@ -40,6 +44,9 @@ describe('idea JSON import', () => {
     [{ wikipediaUrl: 'javascript:alert(1)' }, /http/],
     [{ wikipediaUrl: 'https://wikipedia.org.example.com/wiki/A' }, /wikipedia.org/],
     [{ wikipediaUrl: 'https://user:password@de.wikipedia.org/wiki/A' }, /Zugangsdaten/],
+    [{ roadSurface: 'mud' }, /roadSurface/],
+    [{ sourceYear: 1899 }, /sourceYear/],
+    [{ sourceUrl: 'javascript:alert(1)' }, /http/],
   ])('reports the offending row and field', (changes, message) => {
     expect(() => parseIdeaValues([idea, { ...idea, ...changes }])).toThrow(/Zeile 2/)
     expect(() => parseIdeaValues([idea, { ...idea, ...changes }])).toThrow(message)

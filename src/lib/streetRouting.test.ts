@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { parseBrouterGeoJson, buildBrouterProfile, createDefaultStreetRouting, createStreetRouteCache, routeStreetLeg, simplifyStreetGeometry, streetLegKey } from './streetRouting'
+import { getStreetLegSettings, parseBrouterGeoJson, buildBrouterProfile, createDefaultStreetRouting, createStreetRouteCache, routeStreetLeg, simplifyStreetGeometry, streetLegKey } from './streetRouting'
 import type { StreetRoutingAvoidOptions } from '../types/tour'
 import { parseTrip } from './tourValidation'
 import { seedTrip, seedRoutepoints } from '../db/seed'
@@ -157,5 +157,21 @@ describe('street routing', () => {
         },
       },
     })).toThrow(/GPS/)
+  })
+  it('validates per-section avoid overrides and resolves them independently of global settings', () => {
+    const routing = createDefaultStreetRouting()
+    const key = streetLegKey('from', 'to')
+    routing.legOverrides[key] = { profile: 'transit_fast', avoid: { ...routing.defaultAvoid, avoidMotorways: false } }
+    const trip = parseTrip({
+      ...seedTrip,
+      pearlChain: {
+        pointIds: [], cutAfterPointIds: [],
+        options: { mode: 'distance', maxKm: 200, maxDrivingMinutes: 240, averageSpeedKmh: 60, departureTime: '09:00', sunsetTime: '18:30', sunsetBufferMinutes: 0 },
+        streetRouting: routing,
+      },
+    })
+    const restored = trip.pearlChain!.streetRouting!
+    expect(getStreetLegSettings(restored, 'from', 'to')).toMatchObject({ profile: 'transit_fast', avoid: { avoidMotorways: false } })
+    expect(getStreetLegSettings(restored, 'other-from', 'other-to')).toMatchObject({ profile: 'moto_smooth', avoid: { avoidMotorways: true } })
   })
 })

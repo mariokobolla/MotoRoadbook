@@ -44,6 +44,13 @@ describe('day cutter', () => {
     expect(day.estimatedLegs).toBe(1)
     expect(automaticCuts(points, { ...options, maxKm: 100 }, routing)).toEqual(['b'])
   })
+  it('uses the selected 90 km/h section profile for estimated legs instead of the global 60 km/h speed', () => {
+    const routing = createDefaultStreetRouting()
+    routing.legOverrides[streetLegKey('a', 'b')] = { profile: 'transit_fast' }
+    const day = previewDays(points.slice(0, 2), [], options, routing)[0]!
+    expect(day.drivingMinutes).toBeCloseTo(legKm / 90 * 60, 8)
+    expect(day.drivingMinutes).toBeLessThan(legKm / 60 * 60)
+  })
   it('uses stays for daylight cuts, honors exact requested buffer and always warns below 30 minutes', () => {
     const pauses = [point('a', 0, 30), point('b', 0, 30), point('c', 0, 30)]
     const late = { ...options, departureTime: '17:00', sunsetTime: '18:00' }

@@ -37,6 +37,7 @@ import { saveCountryCheck } from '../db/regulations'
 import type { CountryCheckResult } from '../lib/countryCheck'
 import { CountryCheckActions } from './CountryCheckActions'
 import { useOnlineStatus } from '../hooks/useOnlineStatus'
+import { RoadSurfaceBadge } from './RoadSurfaceBadge'
 
 const RouteMap = lazy(() => import('./RouteMap'))
 const KmlExchange = lazy(() => import('./KmlExchange'))
@@ -57,6 +58,7 @@ export function RoutepointCard({ point, compact = false }: { point: Routepoint; 
       <div className="min-w-0 flex-1">
         <div className="point-meta">{categoryLabels[point.category]}<span>·</span>{point.stayMinutes} Min. Aufenthalt</div>
         <h3>{point.name}</h3>
+        <RoadSurfaceBadge point={point} />
         <p>{point.description}</p>
         {!compact && <SpeakButton text={point.description} label={`Warum bin ich hier? ${point.name}`} />}
         {!compact && <>
@@ -198,6 +200,7 @@ function StagePlannerContent({ trip, stages, points, accommodations, selectedId,
   const endStay = accommodations.find((stay) => stay.id === stage.endAccommodationId)
   const bookingDestination = endStay?.address || endStay?.name || selectedPoints.at(-1)?.name || stage.title
   const stayMinutes = selectedPoints.reduce((total, point) => total + point.stayMinutes, 0)
+  const gravelPoints = selectedPoints.filter((point) => point.roadSurface === 'gravel')
   const sunset = checkSunset(stage, points)
   async function readClipboardCoordinates() {
     if (!navigator.clipboard?.readText) throw new Error('Dieser Browser bietet keinen Zugriff auf die Zwischenablage. Bitte Koordinaten manuell einfügen.')
@@ -278,6 +281,7 @@ function StagePlannerContent({ trip, stages, points, accommodations, selectedId,
         <BookingSearch key={`${stage.id}-${bookingDestination}`} destination={bookingDestination} stageDate={stage.date} />
         {stage.ferry && <div className="ferry-card"><h3><Ship size={19} aria-hidden="true" />{stage.ferry.route}</h3><p>{stage.ferry.operator}</p><dl><div><dt>Check-in</dt><dd>{stage.ferry.checkInTime ?? 'Offen'}</dd></div><div><dt>Abfahrt</dt><dd>{stage.ferry.departureTime ?? 'Offen'}</dd></div><div><dt>Ticket-Nr.</dt><dd>{stage.ferry.ticketNumber ?? 'Noch kein Ticket'}</dd></div></dl><p>{stage.ferry.notes}</p></div>}
         <h3 className="subheading">Unterwegs entdecken <span>{selectedPoints.length}</span></h3>
+        {gravelPoints.length > 0 && <p className="notice error" role="alert">Schotter-/Offroad-Warnung: {gravelPoints.map((point) => point.name).join(', ')}. Zufahrt und aktuellen Zustand vor der Etappe prüfen.</p>}
         <Suspense fallback={<p role="status">Unterwegs-Notizen werden geöffnet …</p>}><JournalPanel key={trip.id} trip={trip} stage={stage} /></Suspense>
         <div className="stage-points">{selectedPoints.map((point) => <RoutepointCard point={point} key={point.id} />)}</div>
         {!selectedPoints.length && <p className="empty-state">{stage.type === 'rest' ? 'Heute ist Platz für Nichtstun. Keine Stopps geplant.' : 'Noch keine Ziele zugeordnet.'}</p>}
@@ -292,6 +296,7 @@ export function RoutepointPool({ tripId, tripName, points, stages }: { tripId: s
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState<RoutepointCategory | 'all'>('all')
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'parked'>('all')
+  const [surfaceFilter, setSurfaceFilter] = useState<'all' | 'asphalt' | 'exclude-rough'>('all')
   const [compact, setCompact] = useState(true)
   const [editing, setEditing] = useState<Routepoint | 'new' | null>(null)
   const [importing, setImporting] = useState(false)
@@ -299,6 +304,7 @@ export function RoutepointPool({ tripId, tripName, points, stages }: { tripId: s
   const filtered = points.filter((point) =>
     (category === 'all' || point.category === category) &&
     (statusFilter === 'all' || (point.status ?? 'active') === statusFilter) &&
+    (surfaceFilter === 'all' || (surfaceFilter === 'asphalt' ? point.roadSurface === 'asphalt' : point.roadSurface !== 'gravel' && point.roadSurface !== 'mixed')) &&
     `${point.name} ${point.description}`.toLocaleLowerCase('de-DE').includes(query.toLocaleLowerCase('de-DE')),
   )
   async function toggleParked(point: Routepoint) {
@@ -317,6 +323,7 @@ export function RoutepointPool({ tripId, tripName, points, stages }: { tripId: s
         <label className="search-field"><Search size={19} aria-hidden="true" /><span className="sr-only">Ziele durchsuchen</span><input type="search" placeholder="Welchen Ort suchst du?" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
         <label className="category-select"><span className="sr-only">Kategorie filtern</span><select value={category} onChange={(event) => setCategory(event.target.value as RoutepointCategory | 'all')}><option value="all">Alle Kategorien</option>{Object.entries(categoryLabels).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
         <label className="category-select"><span className="sr-only">Zielstatus filtern</span><select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value as typeof statusFilter)}><option value="all">Alle</option><option value="active">Nur Aktive</option><option value="parked">Geparkt</option></select></label>
+        <label className="category-select"><span className="sr-only">Straßenbelag filtern</span><select value={surfaceFilter} onChange={(event) => setSurfaceFilter(event.target.value as typeof surfaceFilter)}><option value="all">Alle Beläge</option><option value="asphalt">Nur Asphalt</option><option value="exclude-rough">Schotter/Gemischt ausblenden</option></select></label>
         <div className="point-actions"><button type="button" className="button secondary small" aria-pressed={compact} onClick={() => setCompact(true)}>Kompakt</button><button type="button" className="button secondary small" aria-pressed={!compact} onClick={() => setCompact(false)}>Detail</button></div>
         <span className="muted text-sm" role="status">{filtered.length} von {points.length} Zielen</span>
       </div>

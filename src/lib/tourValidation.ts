@@ -54,6 +54,13 @@ export function parseRoutepoint(value: unknown): Routepoint {
   if (row.status !== undefined) result.status = choice(row.status, ['active', 'parked'], 'Zielstatus')
   if (row.wikipediaUrl !== undefined) result.wikipediaUrl = textValue(row.wikipediaUrl, 'Wikipedia-URL')
   if (row.googleMapsUrl !== undefined) result.googleMapsUrl = checkUrl(textValue(row.googleMapsUrl, 'Maps-URL'), 'Maps-URL')
+  if (row.roadSurface !== undefined) result.roadSurface = choice(row.roadSurface, ['asphalt', 'mixed', 'gravel', 'unknown'], 'Straßenbelag')
+  if (row.roadConditionNote !== undefined) result.roadConditionNote = textValue(row.roadConditionNote, 'Belagshinweis')
+  if (row.sourceUrl !== undefined) result.sourceUrl = checkUrl(textValue(row.sourceUrl, 'Quellen-URL'), 'Quellen-URL')
+  if (row.sourceYear !== undefined) {
+    result.sourceYear = numberValue(row.sourceYear, 'Quellenjahr', 1900)
+    if (!Number.isInteger(result.sourceYear) || result.sourceYear > 9999) throw new Error('Quellenjahr muss eine ganze Jahreszahl sein.')
+  }
   return result
 }
 
@@ -193,8 +200,9 @@ function parsePearlChainStreetRouting(value: unknown): PearlChainStreetRouting {
   const legOverrides: PearlChainStreetRouting['legOverrides'] = {}
   for (const [key, value] of Object.entries(overrides)) {
     const override = object(value, 'Abschnittsprofil')
-    const parsed: { profile?: StreetRoutingProfileId } = {}
+    const parsed: { profile?: StreetRoutingProfileId; avoid?: StreetRoutingAvoidOptions } = {}
     if (override.profile !== undefined) parsed.profile = choice(override.profile, ['moto_smooth', 'moto_curvy', 'transit_fast', 'enduro_gravel'], 'Abschnittsprofil')
+    if (override.avoid !== undefined) parsed.avoid = parseStreetAvoidOptions(override.avoid)
     legOverrides[textValue(key, 'Abschnitts-ID', true)] = parsed
   }
   const routesRecord = object(row.routes, 'Gespeicherte Straßenrouten')
