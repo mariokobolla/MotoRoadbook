@@ -1,15 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
-import { Download, ExternalLink, Upload } from 'lucide-react'
+import { ExternalLink, Upload } from 'lucide-react'
 import type { Accommodation, Routepoint, Stage, Trip } from '../types/tour'
-import { buildKurvigerPlanUrl, generateZumoGpx, parseGpxRouteOrTrack, type ParsedGpx } from '../lib/routeExport'
-import { downloadText, fileStem } from '../lib/files'
+import { buildKurvigerPlanUrl, parseGpxRouteOrTrack, type ParsedGpx } from '../lib/routeExport'
 import { setStageGpx, setStageStreetRoute } from '../db/transfers'
 import { ConfirmDialog, Dialog } from './Dialog'
 import { formatKm, formatMinutes } from '../lib/format'
 import { averageSpeedFromDuration } from '../lib/drivingTime'
 import { createDefaultStreetRouting, routeStreetLeg, stageRoutingPath } from '../lib/streetRouting'
 
-export default function StageRouteActions({ trip, stage, stages, points, accommodations }: { trip: Trip; stage: Stage; stages: Stage[]; points: Routepoint[]; accommodations: Accommodation[] }) {
+export default function StageRouteActions({ trip, stage, points, accommodations }: { trip: Trip; stage: Stage; points: Routepoint[]; accommodations: Accommodation[] }) {
   const [preview, setPreview] = useState<ParsedGpx | null>(null), [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [removing, setRemoving] = useState(false)
   const [duration, setDuration] = useState('')
   const [confirmRouting, setConfirmRouting] = useState(false)
@@ -22,13 +21,6 @@ export default function StageRouteActions({ trip, stage, stages, points, accommo
   const url = useMemo(() => {
     try { return { href: buildKurvigerPlanUrl(stage, accommodations.find((stay) => stay.id === stage.startAccommodationId), points, accommodations.find((stay) => stay.id === stage.endAccommodationId)), error: '' } } catch (error) { return { href: '', error: error instanceof Error ? error.message : String(error) } }
   }, [stage, accommodations, points])
-  function download(all: boolean) {
-    try {
-      const xml = generateZumoGpx(trip, all ? stages : [stage], Object.fromEntries(accommodations.map((stay) => [stay.id, stay])), Object.fromEntries(points.map((point) => [point.id, point])))
-      downloadText(`motoroadbook-${fileStem(trip.name)}-${all ? 'tour' : `tag-${stage.dayNumber}`}.gpx`, xml, 'application/gpx+xml')
-      setMessage('GPX-Download gestartet. Route und ggf. Referenztrack vor der Fahrt auf dem Garmin prüfen.')
-    } catch (error) { setMessage(`GPX-Export fehlgeschlagen: ${error instanceof Error ? error.message : String(error)}`) }
-  }
   async function read(event: ChangeEvent<HTMLInputElement>) {
     const input = event.currentTarget, file = input.files?.[0]
     if (!file) return
@@ -61,10 +53,9 @@ export default function StageRouteActions({ trip, stage, stages, points, accommo
   }
   return <section className="route-exchange" aria-label="Kurviger und Garmin"><h3>Kurviger &amp; Garmin Zumo XT</h3><div className="story-actions">
     {url.href && <a className="button secondary" href={url.href} target="_blank" rel="noopener noreferrer">In Kurviger planen<ExternalLink size={16} aria-hidden="true" /></a>}
-    <button className="button secondary" onClick={() => download(false)}><Download size={16} aria-hidden="true" />Etappe als Garmin-GPX</button><button className="button secondary" onClick={() => download(true)}><Download size={16} aria-hidden="true" />Ganze Tour als Garmin-GPX</button>
     <button className="button secondary" disabled={busy} onClick={() => { if (stage.importedTrack) setConfirmRouting(true); else void loadStreetRoute() }}>🛣️ Straßenroute für diesen Tag laden (BRouter)</button>
     </div>{url.error && <p className="feedback">Kurviger-Link nicht verfügbar: {url.error} Unterkünfte unten bearbeiten oder über „Etappe bearbeiten“ zuordnen.</p>}
-    <label className="story-field gpx-upload"><span><Upload size={16} aria-hidden="true" /> Kurviger-GPX hochladen</span><input type="file" accept=".gpx,application/gpx+xml,application/xml,text/xml" disabled={busy} onChange={(event) => { void read(event) }} /></label>
+    <label className="story-field gpx-upload"><span><Upload size={16} aria-hidden="true" /> GPX-Spur in diese Etappe importieren (Kurviger / Navi)</span><input type="file" accept=".gpx,application/gpx+xml,application/xml,text/xml" disabled={busy} onChange={(event) => { void read(event) }} /></label>
     {stage.importedTrack && <div className="stored-track"><p><strong>{stage.importedTrack.partial ? 'Straßen-Teilroute' : stage.importedTrack.distanceSource ? 'Straßenroute' : 'GPX-Spur'} hinterlegt:</strong> {stage.importedTrack.name} · {stage.importedTrack.segments.reduce((sum, segment) => sum + segment.length, 0).toLocaleString('de-DE')} Punkte · {formatKm(stage.importedTrack.distanceKm)} km{stage.importedTrack.partial ? ' berechnete Abschnitte; übrige Tagesstrecke geschätzt' : ''}</p><button className="button secondary small" disabled={busy} onClick={() => setRemoving(true)}>GPX-Spur entfernen</button></div>}
     <p className="page-hint">Straßenrouting sendet die Koordinaten und IP-Adresse an BRouter, bei Fehlern gegebenenfalls an OSRM. Die vorhandene Spur wird nach Bestätigung ersetzt; Änderungen an Zielen berechnen sie nicht automatisch neu.</p>
     <p className="page-hint">GPX 1.1 mit Wegpunkten, Route und optionaler Referenzspur. Garmin kann die Route anhand seiner Karten neu berechnen; Geräte-/Punktlimits und Verlauf vor der Fahrt prüfen. Kein direkter Gerätetransfer. GPX-Geometrie bleibt unabhängig von später bearbeiteten Zielen / Unterkünften; bei Routenänderungen neu importieren.</p>

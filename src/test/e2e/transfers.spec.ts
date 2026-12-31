@@ -42,7 +42,7 @@ test('exchanges JSON, bookings, Garmin GPX and MyMaps KML entirely offline', asy
   const kurviger = page.getByRole('link', { name: 'In Kurviger planen', exact: true })
   await expect(kurviger).toHaveAttribute('href', /^https:\/\/kurviger\.com\/de\/plan\?point=43,17\.7&point=/)
   const xml = '<gpx version="1.1" xmlns="http://www.topografix.com/GPX/1/1"><wpt lat="43" lon="17"><name>Kurviger-Pause</name><desc>Bleibt separat</desc></wpt><trk><name>Kurviger-Testspur</name><trkseg><trkpt lat="43" lon="17"/><trkpt lat="43" lon="17.1"/></trkseg><trkseg><trkpt lat="43.1" lon="17.1"/><trkpt lat="43.1" lon="17.2"/></trkseg></trk></gpx>'
-  await page.getByLabel('Kurviger-GPX hochladen', { exact: true }).setInputFiles({ name: 'kurviger.gpx', mimeType: 'application/gpx+xml', buffer: Buffer.from(xml) })
+  await page.getByLabel('GPX-Spur in diese Etappe importieren (Kurviger / Navi)', { exact: true }).setInputFiles({ name: 'kurviger.gpx', mimeType: 'application/gpx+xml', buffer: Buffer.from(xml) })
   const gpxPreview = page.getByRole('dialog', { name: 'Kurviger-GPX übernehmen', exact: true })
   await expect(gpxPreview).toContainText('4 Punkte')
   await expect(gpxPreview).toContainText('2 Segmente')

@@ -1,13 +1,14 @@
 import { useState, type ChangeEvent } from 'react'
 import { FolderOpen, Upload } from 'lucide-react'
 import type { Trip } from '../types/tour'
+import { buildPowerShellFolderCommand, canCreateFoldersInBrowser, createOneDriveFolders, getFolderStructure } from '../lib/onedriveFolders'
 import { Dialog, ConfirmDialog } from './Dialog'
 import {
   importTripFile, parseBackupJson, parseTripArchive, restoreBackup,
   type RoadbookBackup, type TripArchiveEntry,
 } from '../db/backup'
 
-export function BackupImporter({ onTripImported }: { onTripImported?: (trip: Trip) => void }) {
+export function BackupImporter({ trip, onTripImported }: { trip?: Trip; onTripImported?: (trip: Trip) => void }) {
   const [preview, setPreview] = useState<{ backup: RoadbookBackup; name: string } | null>(null)
   const [confirming, setConfirming] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -61,13 +62,22 @@ export function BackupImporter({ onTripImported }: { onTripImported?: (trip: Tri
     } catch (error) { setMessage(`Ersetzen fehlgeschlagen: ${error instanceof Error ? error.message : String(error)}`) } finally { setBusy(false) }
   }
 
-  async function copyFolderTemplate() {
-    const template = 'MotoRoadbook-Archiv\\\n├── 00_Vollbackups\\\n├── _Varianten\\\n├── 01_Recherche\\\n├── 02_GPX_Kurviger_Zumo\\\n├── 03_Buchungen_Dokumente\\\n├── 04_Roadbook_A4\\\n└── 05_Polarsteps_Cover'
+  async function copyPowerShellCommand() {
     try {
       if (!navigator.clipboard?.writeText) throw new Error('Die Zwischenablage ist in diesem Browser nicht verfügbar.')
-      await navigator.clipboard.writeText(template)
-      setCopyMessage('Ordnerstruktur in die Zwischenablage kopiert.')
+      await navigator.clipboard.writeText(buildPowerShellFolderCommand(trip?.name ?? 'Aktive Reise'))
+      setCopyMessage('PowerShell-Befehl kopiert. Im gewünschten Basis-Ordner (z. B. OneDrive) ausführen.')
     } catch (error) { setCopyMessage(`Kopieren fehlgeschlagen: ${error instanceof Error ? error.message : String(error)}`) }
+  }
+  async function createFolders() {
+    setCopyMessage('')
+    try {
+      const structure = await createOneDriveFolders(trip?.name ?? 'Aktive Reise')
+      setCopyMessage(`Ordner angelegt: ${structure.archive}\\${structure.trip}`)
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') return
+      setCopyMessage(`Ordner konnten nicht angelegt werden: ${error instanceof Error ? error.message : String(error)}`)
+    }
   }
 
   return <section className="panel backup-importer"><h2><Upload size={23} aria-hidden="true" />JSON-Backup importieren</h2>
@@ -103,8 +113,16 @@ export function BackupImporter({ onTripImported }: { onTripImported?: (trip: Tri
       </div>}
       <p className="feedback" role="status">{busy ? 'Dateien werden gelesen / geprüft …' : message}</p>
       <details className="onedrive-template"><summary>Empfohlene OneDrive-Ordnerstruktur</summary>
-        <pre>{'MotoRoadbook-Archiv\\\n├── 00_Vollbackups\\\n├── _Varianten\\\n├── 01_Recherche\\\n├── 02_GPX_Kurviger_Zumo\\\n├── 03_Buchungen_Dokumente\\\n├── 04_Roadbook_A4\\\n└── 05_Polarsteps_Cover'}</pre>
-        <button type="button" className="button secondary small" onClick={() => { void copyFolderTemplate() }}>Ordnerstruktur kopieren</button>
+        <pre>{`MotoRoadbook-Archiv\\
+├── 00_Vollbackups\\
+└── ${getFolderStructure(trip?.name ?? 'Aktive Reise').trip}\\
+    ├── _Varianten\\
+    ├── 01_Recherche\\
+    ├── 02_GPX_Kurviger_Zumo\\
+    ├── 03_Buchungen_Dokumente\\
+    ├── 04_Roadbook_A4\\
+    └── 05_Polarsteps_Cover`}</pre>
+        {canCreateFoldersInBrowser() ? <button type="button" className="button secondary small" onClick={() => { void createFolders() }}>Ordnerstruktur auf Gerät/OneDrive anlegen</button> : <button type="button" className="button secondary small" onClick={() => { void copyPowerShellCommand() }}>PowerShell-Befehl kopieren</button>}
         <p className="feedback" role="status">{copyMessage}</p>
       </details>
     </section>

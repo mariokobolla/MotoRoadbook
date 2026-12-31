@@ -6,6 +6,12 @@ import { parseIdeaValues, type RoutepointIdea } from './ideaImport'
 type XmlNode = Record<string, unknown>
 type ById<T> = Readonly<Record<string, T | undefined>>
 type Place = { name: string; description: string; lat: number; lon: number }
+export interface GpxExportOptions {
+  waypoints: boolean
+  route: boolean
+  track: boolean
+  accommodations: boolean
+}
 export interface ParsedGpx {
   name: string
   source: 'track' | 'route'
@@ -121,24 +127,50 @@ function orderedPlaces(stage: Stage, start: Accommodation | undefined, points: r
 }
 
 export function buildKurvigerPlanUrl(stage: Stage, startStay: Accommodation | undefined, points: readonly Routepoint[], endStay: Accommodation | undefined) {
-  return `https://kurviger.com/de/plan?${orderedPlaces(stage, startStay, points, endStay).map((point) => `point=${decimal(point.lat)},${decimal(point.lon)}`).join('&')}`
+  return buildKurvigerPointsUrl(orderedPlaces(stage, startStay, points, endStay))
 }
 
-export function generateZumoGpx(trip: Trip, stages: readonly Stage[], accommodationsById: ById<Accommodation>, routepointsById: ById<Routepoint>) {
+export function buildKurvigerPointsUrl(points: readonly Pick<Place, 'lat' | 'lon'>[]) {
+  if (!points.length) throw new Error('Mindestens ein Punkt für den Kurviger-Link erforderlich.')
+  return `https://kurviger.com/de/plan?${points.map((point) => `point=${decimal(point.lat)},${decimal(point.lon)}`).join('&')}`
+}
+
+export function kurvigerPointLimitWarning(pointCount: number) {
+  return pointCount > 25 ? `Der Kurviger-Übersichtslink enthält ${pointCount} Punkte. Kurviger unterstützt hier höchstens 25; bitte stattdessen GPX exportieren.` : ''
+}
+
+export function generateZumoGpx(trip: Trip, stages: readonly Stage[], accommodationsById: ById<Accommodation>, routepointsById: ById<Routepoint>, options: GpxExportOptions = { waypoints: true, route: true, track: true, accommodations: true }) {
   if (!stages.length) throw new Error('Mindestens eine Etappe für den GPX-Export auswählen.')
   const routes = [...stages].sort((a, b) => a.dayNumber - b.dayNumber).map((stage) => {
     if (stage.tripId !== trip.id) throw new Error('Die Etappe gehört nicht zur exportierten Reise.')
     const points = stage.routepointIds.map((id) => {
       const point = routepointsById[id]
       if (!point) throw new Error(`Etappenziel ${id} fehlt.`)
+      if (point.tripId !== trip.id || !validCoordinates(point)) throw new Error(`Etappenziel ${id} gehört nicht zur Reise oder hat ungültige GPS-Koordinaten.`)
       return point
     })
-    return { stage, places: orderedPlaces(stage, stage.startAccommodationId ? accommodationsById[stage.startAccommodationId] : undefined, points, stage.endAccommodationId ? accommodationsById[stage.endAccommodationId] : undefined) }
+    const accommodationPlace = (id: string | undefined, role: string) => {
+      if (!id || !options.accommodations) return undefined
+      const stay = accommodationsById[id]
+      if (!stay || stay.tripId !== trip.id || stay.lat === undefined || stay.lon === undefined || !validCoordinates({ lat: stay.lat, lon: stay.lon })) throw new Error(`${role}: Unterkunft mit gültigen GPS-Koordinaten erforderlich.`)
+      return { name: `${role}: ${stay.name}`, description: stay.address, lat: stay.lat, lon: stay.lon }
+    }
+    const startPlace = accommodationPlace(stage.startAccommodationId, 'Start')
+    const endPlace = accommodationPlace(stage.endAccommodationId, 'Ziel')
+    const waypointPlaces: Place[] = [
+      ...(startPlace ? [startPlace] : []),
+      ...points.map((point) => ({ name: point.name, description: point.description, lat: point.lat, lon: point.lon })),
+      ...(endPlace ? [endPlace] : []),
+    ]
+    const places = options.route
+      ? orderedPlaces(stage, stage.startAccommodationId ? accommodationsById[stage.startAccommodationId] : undefined, points, stage.endAccommodationId ? accommodationsById[stage.endAccommodationId] : undefined)
+      : waypointPlaces
+    return { stage, places, waypointPlaces }
   })
   const tag = (kind: 'wpt' | 'rtept', place: Place, day: number, index: number) => `<${kind} lat="${decimal(place.lat)}" lon="${gpxLongitude(place.lon)}"><name>${escapeXml(`Tag ${day} · ${index + 1} · ${place.name}`)}</name><desc>${escapeXml(place.description)}</desc></${kind}>`
-  const waypoints = routes.flatMap(({ stage, places }) => places.map((place, index) => tag('wpt', place, stage.dayNumber, index))).join('\n')
-  const routeXml = routes.map(({ stage, places }) => `<rte><name>${escapeXml(`Tag ${stage.dayNumber} · ${stage.title}`)}</name>${places.map((place, index) => tag('rtept', place, stage.dayNumber, index)).join('')}</rte>`).join('\n')
-  const tracks = routes.filter(({ stage }) => stage.importedTrack).map(({ stage }) => {
+  const waypoints = options.waypoints ? routes.flatMap(({ stage, waypointPlaces }) => waypointPlaces.map((place, index) => tag('wpt', place, stage.dayNumber, index))).join('\n') : ''
+  const routeXml = options.route ? routes.map(({ stage, places }) => `<rte><name>${escapeXml(`Tag ${stage.dayNumber} · ${stage.title}`)}</name>${places.map((place, index) => tag('rtept', place, stage.dayNumber, index)).join('')}</rte>`).join('\n') : ''
+  const tracks = options.track ? routes.filter(({ stage }) => stage.importedTrack).map(({ stage }) => {
     const track = stage.importedTrack!
     if (!track.segments.length || track.segments.some((segment) => !segment.length)) throw new Error('Die gespeicherte GPX-Spur enthält keine vollständigen Segmente.')
     trackDistanceKm(track.segments)
@@ -146,7 +178,7 @@ export function generateZumoGpx(trip: Trip, stages: readonly Stage[], accommodat
       if (point.elevation !== undefined && !Number.isFinite(point.elevation)) throw new Error('Die GPX-Spur enthält eine ungültige Höhe.')
       return `<trkpt lat="${decimal(point.lat)}" lon="${gpxLongitude(point.lon)}">${point.elevation === undefined ? '' : `<ele>${decimal(point.elevation)}</ele>`}</trkpt>`
     }).join('')}</trkseg>`).join('')}</trk>`
-  }).join('\n')
+  }).join('\n') : ''
   return `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="MotoRoadbook" xmlns="http://www.topografix.com/GPX/1/1"><metadata><name>${escapeXml(trip.name)}</name></metadata>\n${waypoints}\n${routeXml}\n${tracks}\n</gpx>`
 }
 

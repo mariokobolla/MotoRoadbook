@@ -489,6 +489,22 @@ input[type="file"]::file-selector-button { background: var(--green-soft); color:
 .archive-errors ul { padding-left: 20px; color: var(--orange); font-size: .6875rem; }
 .onedrive-template pre { max-width: 100%; padding: 12px; overflow-x: auto; border-radius: 6px; background: var(--surface-soft); font-size: .75rem; line-height: 1.8; }
 .onedrive-template .feedback { margin-top: 8px; }
+.export-entry-buttons { margin-top: 16px; }
+.share-preview-action { display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap; }
+.share-preview-action .story-consent { margin: 0; }
+.share-preview-action .feedback { flex-basis: 100%; margin: 0; }
+.export-dialog { display: grid; gap: 16px; max-height: min(68vh, 680px); overflow-y: auto; }
+.export-dialog fieldset { display: flex; flex-wrap: wrap; gap: 8px 18px; border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
+.export-dialog legend { padding: 0 5px; font-weight: 700; }
+.export-dialog fieldset > label, .export-stage-list label { display: flex; align-items: center; gap: 7px; }
+.export-dialog input { accent-color: var(--accent); }
+.export-stage-list { flex-basis: 100%; display: grid; gap: 7px; padding: 8px 0 4px 20px; }
+.export-presets { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.export-presets > strong { flex-basis: 100%; }
+.export-preview, .export-kurviger { border-radius: 8px; background: var(--surface-soft); padding: 12px; }
+.export-preview h3, .export-kurviger h3 { display: flex; align-items: center; gap: 7px; margin: 0 0 6px; }
+.export-preview p, .export-kurviger p { margin: 5px 0; }
+.export-kurviger a { display: inline-flex; gap: 5px; align-items: center; }
 .print-preview { background: var(--bg); min-height: 100dvh; padding: 20px; }
 .print-toolbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; max-width: 210mm; margin: 0 auto 25px; }
 .print-toolbar p { flex-basis: 100%; font-size: 0.75rem; color: var(--muted); line-height: 1.8; }

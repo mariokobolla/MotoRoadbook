@@ -38,6 +38,8 @@ import type { CountryCheckResult } from '../lib/countryCheck'
 import { CountryCheckActions } from './CountryCheckActions'
 import { useOnlineStatus } from '../hooks/useOnlineStatus'
 import { RoadSurfaceBadge } from './RoadSurfaceBadge'
+import { ExportDialog } from './ExportDialog'
+import { SharePreviewButton } from './SharePreviewButton'
 
 const RouteMap = lazy(() => import('./RouteMap'))
 const KmlExchange = lazy(() => import('./KmlExchange'))
@@ -105,13 +107,13 @@ function TripNotes({ trip }: { trip: Trip }) {
   )
 }
 
-export function Overview({ trip, stages, points, countries, onPlan, onPrint, onResearch }: {
-  trip: Trip; stages: Stage[]; points: Routepoint[]; countries: CountryInfo[]; onPlan: (id?: string) => void; onPrint: () => void; onResearch?: () => void
+export function Overview({ trip, stages, points, accommodations, countries, onPlan, onPrint, onResearch }: {
+  trip: Trip; stages: Stage[]; points: Routepoint[]; accommodations: Accommodation[]; countries: CountryInfo[]; onPlan: (id?: string) => void; onPrint: () => void; onResearch?: () => void
 }) {
   const distance = stages.reduce((total, stage) => total + stage.estimatedDistanceKm, 0)
   return (
     <>
-      <div className="manager-toolbar"><button className="button secondary" onClick={onPrint}><Printer size={17} aria-hidden="true" />A4-Roadbook drucken</button><button className="button secondary" onClick={onResearch}><StickyNote size={17} aria-hidden="true" />Recherche-Notizen · {trip.researchNotes?.length ?? 0}</button></div>
+      <div className="manager-toolbar"><button className="button secondary" onClick={onPrint}><Printer size={17} aria-hidden="true" />A4-Roadbook drucken</button><button className="button secondary" onClick={onResearch}><StickyNote size={17} aria-hidden="true" />Recherche-Notizen · {trip.researchNotes?.length ?? 0}</button><ExportDialog trip={trip} stages={stages} points={points} accommodations={accommodations} /><SharePreviewButton trip={trip} stages={stages} points={points} accommodations={accommodations} countries={countries} /></div>
       <section className="trip-hero">
         <div className="hero-landscape" aria-hidden="true">
           <svg viewBox="0 0 760 330" preserveAspectRatio="xMaxYMid slice">
@@ -178,7 +180,7 @@ export function StagePlanner(props: StagePlannerProps) {
   const [message, setMessage] = useState('')
   const stage = props.stages.find((item) => item.id === props.selectedId) ?? props.stages[0]
   return <>
-    <div className="manager-toolbar"><button className="button primary" onClick={() => setEditing('new')}><Plus size={17} aria-hidden="true" />Etappe anlegen</button><button className="button secondary" disabled={!stage} onClick={() => { if (stage) setEditing(stage) }}><Pencil size={16} aria-hidden="true" />Etappe bearbeiten</button><button className="button secondary" disabled={!stage} onClick={() => { if (stage) setDeleting(stage) }}><Trash2 size={16} aria-hidden="true" />Etappe löschen</button><button className="button secondary" onClick={props.onPrint}><Printer size={17} aria-hidden="true" />A4-Roadbook drucken</button></div>
+      <div className="manager-toolbar"><button className="button primary" onClick={() => setEditing('new')}><Plus size={17} aria-hidden="true" />Etappe anlegen</button><button className="button secondary" disabled={!stage} onClick={() => { if (stage) setEditing(stage) }}><Pencil size={16} aria-hidden="true" />Etappe bearbeiten</button><button className="button secondary" disabled={!stage} onClick={() => { if (stage) setDeleting(stage) }}><Trash2 size={16} aria-hidden="true" />Etappe löschen</button><button className="button secondary" onClick={props.onPrint}><Printer size={17} aria-hidden="true" />A4-Roadbook drucken</button><ExportDialog trip={props.trip} stages={props.stages} points={props.points} accommodations={props.accommodations} {...(stage ? { currentStageId: stage.id } : {})} /></div>
     <p className="feedback" role="status">{message}</p>
     <StagePlannerContent {...props} />
     {editing && <StageForm trip={props.trip} stages={props.stages} {...(editing === 'new' ? {} : { stage: editing })} points={props.points} accommodations={props.accommodations} onClose={() => setEditing(null)} onSaved={(id) => { setEditing(null); props.onSelect(id); setMessage('Etappe auf diesem Gerät gespeichert.') }} />}
@@ -266,7 +268,7 @@ function StagePlannerContent({ trip, stages, points, accommodations, selectedId,
         <button className="button secondary stage-story-button" onClick={() => onStory(stage.id)}><Sparkles size={17} aria-hidden="true" />Polarsteps-Story für diese Etappe</button>
         <Suspense fallback={<p role="status">Wetterkarte wird geöffnet …</p>}><StageWeather key={stage.id} stage={stage} {...(stageWeatherLocation(stage, points, accommodations) ? { location: stageWeatherLocation(stage, points, accommodations)! } : {})} /></Suspense>
         <Suspense fallback={<p role="status">Tour-Taktung wird geöffnet …</p>}><DayPlanning key={stage.id} stage={stage} points={points} accommodations={accommodations} /></Suspense>
-        <Suspense fallback={<p className="page-hint" role="status">Routen-Austausch wird geöffnet …</p>}><StageRouteActions key={stage.id} trip={trip} stage={stage} stages={stages} points={points} accommodations={accommodations} /></Suspense>
+        <Suspense fallback={<p className="page-hint" role="status">Routen-Austausch wird geöffnet …</p>}><StageRouteActions key={stage.id} trip={trip} stage={stage} points={points} accommodations={accommodations} /></Suspense>
         <Suspense fallback={<p className="page-hint" role="status">Karte wird geöffnet …</p>}>        <RouteMap points={selectedPoints} accommodations={selectedStays} researchNotes={trip.researchNotes ?? []} researchPoints={points} {...(onOpenResearchNote ? { onOpenResearchNote } : {})} {...(stage.startAccommodationId ? { startAccommodationId: stage.startAccommodationId } : {})} {...(stage.endAccommodationId ? { endAccommodationId: stage.endAccommodationId } : {})} {...(stage.importedTrack ? { trackSegments: stage.importedTrack.segments, partialTrack: !!stage.importedTrack.partial } : {})} {...(gpsPosition ? { gpsPosition } : {})} /></Suspense>
         <div className="stays-grid">
           {([
@@ -434,7 +436,9 @@ function CountryInfoCard({ country, apiKey, canDirect, batchResult, batchError, 
       </section>
 }
 
-export function BackupView({ trip, onTripImported }: { trip?: Trip; onTripImported?: (trip: Trip) => void }) {
+export function BackupView({ trip, stages = [], points = [], accommodations = [], countries = [], onTripImported }: {
+  trip?: Trip; stages?: Stage[]; points?: Routepoint[]; accommodations?: Accommodation[]; countries?: CountryInfo[]; onTripImported?: (trip: Trip) => void
+}) {
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
   const [storageMessage, setStorageMessage] = useState('')
@@ -501,10 +505,11 @@ export function BackupView({ trip, onTripImported }: { trip?: Trip; onTripImport
   return (
     <div className="backup-layout">
       <section className="panel backup-card"><span className="large-icon"><ArrowDownToLine size={30} aria-hidden="true" /></span><span className="eyebrow">DEINE DATEN GEHÖREN DIR</span><h2>Ein Backup für alle Wege.</h2><p>Exportiere alle Reisen, Etappen, Ziele, Unterkünfte, Länderinfos und Checklisten als JSON-Datei. Direkt von deinem Gerät, ohne Cloud und ohne Konto.</p><label className="story-consent"><input type="checkbox" checked={slim} onChange={(event) => setSlim(event.target.checked)} /><span>Schlankes Backup (ohne Wetter- &amp; Routen-Cache)</span></label><p className="page-hint">Gilt für beide Exporte. Wetterdaten und Perlenketten-Routencache fehlen; Einstellungen, berechnete Etappenrouten und importierte GPX-Spuren bleiben erhalten. Lokale Daten werden nicht verändert.</p><button className="button primary" onClick={download} disabled={busy}><ArrowDownToLine size={18} aria-hidden="true" />{busy ? 'Exportiert …' : 'JSON-Backup herunterladen'}{!busy && sizes && <span aria-hidden="true"> (ca. {sizes.backup})</span>}</button><p className="feedback" role="status">{message || sizeError}</p>
+        {trip && <div className="manager-toolbar export-entry-buttons"><ExportDialog trip={trip} stages={stages} points={points} accommodations={accommodations} /><SharePreviewButton trip={trip} stages={stages} points={points} accommodations={accommodations} countries={countries} /></div>}
         {trip && <div className="single-trip-export"><h3>Aktive Reise einzeln exportieren</h3><p className="page-hint">Nur „{trip.name}“ mit ihren zugehörigen Datensätzen. Das vollständige JSON-Backup bleibt davon unabhängig.</p><label className="story-field">Versionsnotiz / Commit-Message<input maxLength={160} value={tripCommitMessage} onChange={(event) => setTripCommitMessage(event.target.value)} placeholder="z. B. Koman-Fähre raus, mehr Durmitor" /></label><label className="story-consent"><input type="checkbox" checked={incrementTripVersion} onChange={(event) => setIncrementTripVersion(event.target.checked)} /><span>Versionsnummer beim Export erhöhen (v{(trip.version ?? 1) + (incrementTripVersion ? 1 : 0)})</span></label><button className="button secondary" onClick={() => { void downloadTrip() }} disabled={busy || !tripCommitMessage.trim()}><ArrowDownToLine size={17} aria-hidden="true" />Einzelreise-JSON herunterladen{sizes?.trip && <span aria-hidden="true"> (ca. {sizes.trip})</span>}</button><p className="feedback" role="status">{tripExportMessage}</p></div>}
         <div className="backup-includes">{['Alle Reisen & Notizen', 'Etappen & Fährinformationen', 'Ziele & Unterkünfte', 'Länder- & Reiseinfos', 'Packliste & Motorrad-Check'].map((text) => <span key={text}><Check size={16} aria-hidden="true" />{text}</span>)}</div></section>
       <section className="panel backup-info"><ShieldCheck size={27} aria-hidden="true" /><h2>Lokal. Privat. Offline.</h2><p>Deine Planung liegt in der IndexedDB dieses Browsers. Nach dem ersten vollständigen Laden und dem Offline-Bereit-Hinweis lässt sich die App ohne Netz öffnen. Perlenketten, GPX-Geometrie und Story-Entwürfe sind im Export enthalten; lokale API-Keys nicht.</p><p>Browserdaten löschen, privater Modus oder ein Gerätewechsel können lokale Daten entfernen. Ein Export ist deshalb dein wichtigstes Sicherheitsnetz.</p><button className="button secondary" onClick={persist}>Dauerhaften Speicher anfragen</button><p className="feedback" role="status">{storageMessage}</p><div className="notice"><StickyNote size={18} aria-hidden="true" /><p>Für den Gerätewechsel zuerst exportieren und die Datei über OneDrive übertragen. Der bestätigte Import ersetzt den lokalen Stand. Kartenkacheln und externe Webseiten werden nicht mitgesichert.</p></div><h3>Auf dem Smartphone installieren</h3><p>Android/Chrome: Browsermenü → „App installieren“. iPhone/Safari: Teilen → „Zum Home-Bildschirm“. Installation über HTTPS, lokal am Laptop auch über localhost.</p></section>
-      <BackupImporter onTripImported={(imported) => onTripImported?.(imported)} />
+      <BackupImporter {...(trip ? { trip } : {})} onTripImported={(imported) => onTripImported?.(imported)} />
       <section className="panel companion-help"><h2>Hilfe für Mitfahrer · iPhone &amp; erste Schritte</h2><ol>
         <li>App-Adresse in Safari öffnen. Über „Teilen“ → „Zum Home-Bildschirm“ → „Hinzufügen“ wie eine App ablegen. Einmal online laden und auf „offline verfügbar“ warten.</li>
         <li>Oben über das Barrierefreiheits-Symbol Schrift vergrößern oder Sonnen-Kontrast aktivieren. Für Vorlesen unter iPhone-Einstellungen → Bedienungshilfen → Gesprochene Inhalte / Lesen &amp; Sprechen eine deutsche Stimme herunterladen (Bezeichnung je nach iOS-Version). Ohne lokale Stimme wird nichts online vorgelesen.</li>

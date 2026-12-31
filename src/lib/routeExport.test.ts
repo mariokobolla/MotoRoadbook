@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { XMLParser, XMLValidator } from 'fast-xml-parser'
-import { buildKurvigerPlanUrl, generateKml, generateZumoGpx, parseGpxRouteOrTrack, parseKml } from './routeExport'
+import { buildKurvigerPlanUrl, generateKml, generateZumoGpx, kurvigerPointLimitWarning, parseGpxRouteOrTrack, parseKml } from './routeExport'
 import { haversineKm } from './geo'
 import { seedAccommodations, seedRoutepoints, seedStages, seedTrip } from '../db/seed'
 import type { Accommodation, Routepoint, Stage } from '../types/tour'
@@ -56,6 +56,30 @@ describe('Kurviger and Garmin bridges', () => {
     expect(xml).not.toContain('lon="180"')
     expect(xml.match(/lon="-180"/g)).toHaveLength(5)
     expect(parseGpxRouteOrTrack(xml).trackpoints).toEqual([{ lat: 0, lon: -180 }])
+  })
+  it('exports only selected GPX sections and selected stages', () => {
+    const track = parseGpxRouteOrTrack(gpx('<trk><trkseg><trkpt lat="0" lon="0"/><trkpt lat="0" lon="0.1"/></trkseg></trk>'))
+    const tracked = { ...stage, importedTrack: { ...track, importedAt: '2026-12-24T12:00:00Z' } }
+    const waypointsOnly = generateZumoGpx(seedTrip, [tracked], stays, points, { waypoints: true, route: false, track: false, accommodations: false })
+    expect(waypointsOnly.match(/<wpt /g)).toHaveLength(2)
+    expect(waypointsOnly).not.toContain('<rte>')
+    expect(waypointsOnly).not.toContain('<trk>')
+    const routeOnly = generateZumoGpx(seedTrip, [tracked], stays, points, { waypoints: false, route: true, track: false, accommodations: false })
+    expect(routeOnly).not.toContain('<wpt ')
+    expect(routeOnly.match(/<rte>/g)).toHaveLength(1)
+    expect(routeOnly).not.toContain('<trk>')
+    const trackOnly = generateZumoGpx(seedTrip, [tracked], stays, points, { waypoints: false, route: false, track: true, accommodations: false })
+    expect(trackOnly).not.toContain('<wpt ')
+    expect(trackOnly).not.toContain('<rte>')
+    expect(trackOnly.match(/<trk>/g)).toHaveLength(1)
+    const second = { ...stage, id: 'day-two', dayNumber: stage.dayNumber + 1 }
+    const selected = generateZumoGpx(seedTrip, [second], stays, points, { waypoints: false, route: true, track: false, accommodations: false })
+    expect(selected).toContain(`Tag ${second.dayNumber}`)
+    expect(selected).not.toContain(`Tag ${stage.dayNumber} · ${stage.title}`)
+  })
+  it('warns when a Kurviger overview link exceeds 25 points', () => {
+    expect(kurvigerPointLimitWarning(25)).toBe('')
+    expect(kurvigerPointLimitWarning(26)).toMatch(/höchstens 25/)
   })
 })
 
