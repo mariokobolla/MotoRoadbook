@@ -4,7 +4,7 @@ import { useRegisterSW } from 'virtual:pwa-register/react'
 import {
   ArrowDownToLine, ArrowUpRight, BookOpen, Check, ChevronDown, ClipboardCheck, Compass,
   Globe2, HardDrive, LifeBuoy, MapPin, Moon, Mountain, Route, Scissors, Sparkles, Sun, Wifi, WifiOff, X, CircleHelp,
-  StickyNote, type LucideIcon,
+  StickyNote, PanelLeftClose, PanelLeftOpen, type LucideIcon,
 } from 'lucide-react'
 import { db } from './db/database'
 import { BackupView, CountryInfos, Overview, RoutepointPool, StagePlanner } from './components/TravelViews'
@@ -43,8 +43,20 @@ const navigation: { id: View; label: string; mobile: string; icon: LucideIcon; t
   { id: 'help', label: 'Hilfe', mobile: 'Hilfe', icon: CircleHelp, title: 'Gut erklärt. Einfach loslegen.', subtitle: 'Praktische Hilfe für Planung, Gerätewechsel und unterwegs.' },
 ]
 
+const sidebarStorageKey = 'motoroadbook.sidebarCollapsed'
+function readSidebarState(): { collapsed: boolean; error: string } {
+  try {
+    const stored = localStorage.getItem(sidebarStorageKey)
+    if (stored !== null && stored !== 'true' && stored !== 'false') throw new Error('Ungültiger gespeicherter Zustand.')
+    return { collapsed: stored === 'true', error: '' }
+  } catch (error) {
+    return { collapsed: false, error: `Menü-Einstellung nicht lesbar: ${error instanceof Error ? error.message : String(error)}` }
+  }
+}
+
 export default function App() {
   const [view, setView] = useState<View>('overview')
+  const [sidebarState, setSidebarState] = useState(readSidebarState)
   const [printing, setPrinting] = useState(false)
   const [tripId, setTripId] = useState('')
   const [selectedStageId, setSelectedStageId] = useState('')
@@ -113,6 +125,15 @@ export default function App() {
   function navigate(next: View, action?: () => void) {
     withSaved(() => { action?.(); setJumpTarget(null); setView(next); window.scrollTo({ top: 0, behavior: 'instant' }) })
   }
+  function toggleSidebar() {
+    const collapsed = !sidebarState.collapsed
+    try {
+      localStorage.setItem(sidebarStorageKey, String(collapsed))
+      setSidebarState({ collapsed, error: '' })
+    } catch (error) {
+      setSidebarState({ collapsed, error: `Menü-Einstellung gilt nur bis zum Schließen: ${error instanceof Error ? error.message : String(error)}` })
+    }
+  }
   function openPlan(id?: string) {
     navigate('stages', () => { if (id) setSelectedStageId(id) })
   }
@@ -130,11 +151,12 @@ export default function App() {
   if (printing && trip) return <RoadbookPrint trip={trip} stages={stages} points={points} accommodations={accommodations} countries={countries} references={references} onBack={() => setPrinting(false)} />
 
   return (
-    <>{navigating && <p className="save-transition" role="status">Änderungen werden lokal gesichert …</p>}<div className="app-layout" inert={navigating} aria-busy={navigating}>
+    <>{navigating && <p className="save-transition" role="status">Änderungen werden lokal gesichert …</p>}<div className={`app-layout ${sidebarState.collapsed ? 'sidebar-collapsed' : ''}`} inert={navigating} aria-busy={navigating}>
       <aside className="sidebar">
-        <a className="brand" href="#main" aria-label="MotoRoadbook – zum Inhalt"><span className="brand-icon"><Mountain size={24} strokeWidth={1.7} /></span><span>Moto<span className="brand-light">Roadbook</span><small>FÜR DEINEN EIGENEN WEG</small></span></a>
+        <a className="brand" href="#main" aria-label="MotoRoadbook – zum Inhalt"><span className="brand-icon"><Mountain size={24} strokeWidth={1.7} /></span><span className="brand-text">Moto<span className="brand-light">Roadbook</span><small>FÜR DEINEN EIGENEN WEG</small></span></a>
+        <button type="button" className="icon-button sidebar-toggle" onClick={toggleSidebar} aria-label={sidebarState.collapsed ? 'Menü ausklappen' : 'Menü einklappen'} title={sidebarState.collapsed ? 'Menü ausklappen' : 'Menü einklappen'} aria-expanded={!sidebarState.collapsed} aria-controls="desktop-navigation">{sidebarState.collapsed ? <PanelLeftOpen size={20} aria-hidden="true" /> : <PanelLeftClose size={20} aria-hidden="true" />}</button>
         <div className="sidebar-section-label">DEINE REISEWERKSTATT</div>
-        <nav className="desktop-nav" aria-label="Hauptnavigation">{navigation.map(({ id, label, icon: Icon }) => <button key={id} onClick={() => navigate(id)} className={view === id ? 'active' : ''} aria-current={view === id ? 'page' : undefined}><Icon size={19} strokeWidth={1.8} aria-hidden="true" />{label}{view === id && <span className="nav-active-dot" />}</button>)}</nav>
+        <nav id="desktop-navigation" className="desktop-nav" aria-label="Hauptnavigation">{navigation.map(({ id, label, icon: Icon }) => <button key={id} onClick={() => navigate(id)} className={view === id ? 'active' : ''} aria-label={label} title={label} aria-current={view === id ? 'page' : undefined}><Icon size={19} strokeWidth={1.8} aria-hidden="true" /><span className="nav-label">{label}</span>{view === id && <span className="nav-active-dot" />}</button>)}</nav>
         <div className="sidebar-bottom">
           <div className="local-card"><span className="local-icon"><HardDrive size={19} aria-hidden="true" /></span><strong>Abenteuer ohne Empfang.</strong><p>Deine Pläne bleiben bei dir.<br />Ohne Konto. Ohne Cloud.</p><span className="local-check"><Check size={13} aria-hidden="true" />Auf diesem Gerät gespeichert</span></div>
           <div className="sidebar-footer"><span title={`${__BUILD_DATE__} · ${__COMMIT_HASH__}`}>MotoRoadbook <span className="version">v{__APP_VERSION__}</span></span><button className="icon-button" onClick={() => setDark(!dark)} aria-label={dark ? 'Helles Design aktivieren' : 'Dunkles Design aktivieren'}>{dark ? <Sun size={18} /> : <Moon size={18} />}</button></div>
@@ -149,6 +171,7 @@ export default function App() {
           <div className="page-heading"><div><span className="eyebrow">DEIN PERSÖNLICHES MOTO ROADBOOK</span><h1>{active.title}</h1><p>{active.subtitle}</p></div><div className="trip-controls">{trips.length > 0 && <label className="trip-picker"><span className="sr-only">Aktive Reise</span><Mountain size={17} aria-hidden="true"           /><select value={trip?.id ?? ''} onChange={(event) => { const id = event.target.value; withSaved(() => { setTripId(id); setSelectedStageId(''); setJumpTarget(null) }) }}>{trips.map((item) => <option value={item.id} key={item.id}>{item.name} · v{item.version ?? 1}{item.parentTripName ? ` · Variante von ${item.parentTripName}` : ''}</option>)}</select><ChevronDown size={14} aria-hidden="true" /></label>}<Suspense fallback={<p className="page-hint" role="status">Reiseverwaltung wird geöffnet …</p>}><TripManager key={trip?.id ?? 'empty'} {...(trip ? { trip } : {})} catalog={references} onSaved={(saved) => { setTripId(saved.id); setSelectedStageId(''); navigate('overview') }} onDeleted={() => { setTripId(''); setSelectedStageId(''); navigate('overview') }} /></Suspense></div></div>
           {swError && <div className="notice error" role="alert">{swError}</div>}
           {saveError && <div className="notice error" role="alert">{saveError}</div>}
+          {sidebarState.error && <div className="notice error" role="alert">{sidebarState.error}</div>}
           {(offlineReady || needRefresh) && <div className="pwa-banner" role="status"><span><Check size={17} aria-hidden="true" />{needRefresh ? 'Eine neue App-Version ist verfügbar.' : 'Bereit für Funklöcher. Deine App ist jetzt offline verfügbar.'}</span>{needRefresh && <button           className="text-button" onClick={() => { void flushAllAutoSaves().then(() => updateServiceWorker(true)).catch((error: unknown) => setSwError(`Speichern / Update fehlgeschlagen: ${String(error)}`)) }}>Jetzt aktualisieren<ArrowUpRight size={15} aria-hidden="true" /></button>}<button className="icon-button" aria-label="Hinweis schließen" onClick={() => { setOfflineReady(false); setNeedRefresh(false) }}><X size={16} /></button></div>}
           {(guardian.active || guardian.error) && <Suspense fallback={<p className="page-hint" role="status">Tour-Wächter wird geöffnet …</p>}><TourGuardianBanner {...guardian} stages={stages} points={points} accommodations={accommodations} countries={[...countries, ...references]} onJump={jumpToPosition} onStop={guardian.toggle} /></Suspense>}
           {view === 'help' ? <Suspense fallback={<p role="status">Hilfe wird geöffnet …</p>}><HelpCenter online={online} /></Suspense> : view === 'backup' ? <BackupView {...(trip ? { trip } : {})} onTripImported={(imported) => { setTripId(imported.id); setSelectedStageId('') }} /> : !trip ? <div className="panel empty-state"><Mountain size={32} /><h2>Noch keine Reise vorhanden</h2><p>In dieser Datenbank gibt es aktuell keine gespeicherten Reisen.</p></div> : <>

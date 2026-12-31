@@ -134,11 +134,18 @@ export function PearlChain({ trip, points, stages, onPlan, gpsPosition, onOpenRe
     const source = ids.indexOf(id)
     const fixedStart = ids.indexOf(startId)
     const fixedEnd = plan.endPointId ? ids.indexOf(plan.endPointId) : ids.length
-    if (source < 0 || [startId, plan.endPointId].includes(id) || targetIndex <= fixedStart || targetIndex > fixedEnd) return
+    if (source < 0 || [startId, plan.endPointId].includes(id) || targetIndex <= fixedStart || targetIndex > fixedEnd || targetIndex === source || targetIndex === source + 1) return
     ids.splice(source, 1)
     const insertionIndex = source < targetIndex ? targetIndex - 1 : targetIndex
     ids.splice(Math.max(0, Math.min(insertionIndex, ids.length)), 0, id)
     changeOrder(ids)
+  }
+  function dropTarget(element: HTMLElement, clientY: number, index: number, id: string) {
+    const lastPoint = index === plan.pointIds.length - 1 && !plan.endPointId
+    const insertion = lastPoint && clientY > element.getBoundingClientRect().top + element.getBoundingClientRect().height / 2 ? index + 1 : index
+    const source = plan.pointIds.indexOf(id)
+    const fixedEnd = plan.endPointId ? plan.pointIds.indexOf(plan.endPointId) : plan.pointIds.length
+    return source >= 0 && ![startId, plan.endPointId].includes(id) && insertion > plan.pointIds.indexOf(startId) && insertion <= fixedEnd && insertion !== source && insertion !== source + 1 ? insertion : null
   }
   function startTouchDrag(event: ReactPointerEvent<HTMLButtonElement>, id: string) {
     if (event.pointerType !== 'touch') return
@@ -151,14 +158,20 @@ export function PearlChain({ trip, points, stages, onPlan, gpsPosition, onOpenRe
     if (!touchDragId.current) return
     const target = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>('[data-chain-index]')
     const index = Number(target?.dataset.chainIndex)
-    if (Number.isInteger(index)) setDropIndex(index)
+    setDropIndex(target && Number.isInteger(index) ? dropTarget(target, event.clientY, index, touchDragId.current) : null)
   }
   function finishTouchDrag(event: ReactPointerEvent<HTMLButtonElement>) {
     const id = touchDragId.current
     if (!id) return
     const target = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>('[data-chain-index]')
     const index = Number(target?.dataset.chainIndex)
-    if (Number.isInteger(index)) moveToIndex(id, index)
+    const insertion = target && Number.isInteger(index) ? dropTarget(target, event.clientY, index, id) : null
+    if (insertion !== null) moveToIndex(id, insertion)
+    touchDragId.current = ''
+    setDraggedId('')
+    setDropIndex(null)
+  }
+  function cancelTouchDrag() {
     touchDragId.current = ''
     setDraggedId('')
     setDropIndex(null)
@@ -408,20 +421,26 @@ export function PearlChain({ trip, points, stages, onPlan, gpsPosition, onOpenRe
             const cutDayNumber = displayOrdered.slice(0, index + 1).filter((item) => plan.cutAfterPointIds.includes(item.id)).length
             const isReturn = point.id.endsWith('::roundtrip')
             const dimmed = isRoutepointDimmed(point, new Set(plan.pointIds))
-            return <li key={`${point.id}-${index}`} data-chain-index={index} className={`${dimmed ? 'pearl-point-dimmed' : ''} ${dropIndex === index ? 'pearl-drop-before' : ''}`} onDragOver={(event) => { if (draggedId && draggedId !== point.id) { event.preventDefault(); setDropIndex(index) } }} onDrop={(event) => { event.preventDefault(); const dragged = event.dataTransfer.getData('text/plain') || draggedId; const ids = [...plan.pointIds]; const source = ids.indexOf(dragged); const fixedStart = ids.indexOf(startId); const fixedEnd = plan.endPointId ? ids.indexOf(plan.endPointId) : ids.length; if (source >= 0 && ![startId, plan.endPointId].includes(dragged) && index > fixedStart && index <= fixedEnd) { ids.splice(source, 1); ids.splice(Math.max(0, Math.min(index > source ? index - 1 : index, ids.length)), 0, dragged); changeOrder(ids) } setDraggedId(''); setDropIndex(null) }}>
+            return <li key={`${point.id}-${index}`} data-chain-index={index} className={`${dimmed ? 'pearl-point-dimmed' : ''} ${dropIndex === index ? 'pearl-drop-before' : ''} ${!plan.endPointId && index === plan.pointIds.length - 1 && dropIndex === plan.pointIds.length ? 'pearl-drop-after' : ''}`} onDragOver={(event) => { if (draggedId) { const insertion = dropTarget(event.currentTarget, event.clientY, index, draggedId); setDropIndex(insertion); if (insertion !== null) { event.preventDefault(); event.dataTransfer.dropEffect = 'move' } } }} onDrop={(event) => { event.preventDefault(); const dragged = event.dataTransfer.getData('text/plain') || draggedId; const insertion = dropTarget(event.currentTarget, event.clientY, index, dragged); if (insertion !== null) moveToIndex(dragged, insertion); setDraggedId(''); setDropIndex(null) }}>
               {previous && <div className="pearl-leg">{routingLegKey === streetLegKey(previous.id, point.id) && <LoaderCircle className="routing-leg-spinner" size={14} aria-label="Abschnitt wird neu berechnet" />} {legKm === undefined ? 'Verbindung nicht schätzbar: GPS prüfen.' : route ? `↳ ${km(legKm)} km Straße · ${formatMinutes(legKm / STREET_ROUTING_PROFILES[route.profile].speedKmh * 60)} Fahrzeit · echt (${route.engine === 'osrm' ? 'OSRM' : route.engine === 'brouter_builtin' ? 'BRouter-Standardprofil' : 'BRouter'})${route.engine === 'osrm' ? ' · ohne BRouter-Ortsvermeidung' : route.engine === 'brouter_builtin' ? ' · ohne Remote-Profil-Vermeidung' : ''}` : `↳ ~${km(legKm)} km Luftlinie × 1,35 · ${formatMinutes(legKm / estimatedSpeed * 60)} Fahrzeit (${estimatedSpeed} km/h geschätzt)`}<label className="leg-profile-picker">Abschnittsprofil<select aria-label={`Profil ${previous.name} nach ${point.name}`} value={legOverride?.profile ?? ''} onChange={(event) => setLegProfile(previous.id, point.id, event.target.value)}><option value="">Standard · {STREET_ROUTING_PROFILES[legSettings!.profile].label}</option>{Object.entries(STREET_ROUTING_PROFILES).map(([id, profile]) => <option key={id} value={id}>{profile.label} · {profile.speedKmh} km/h</option>)}</select></label><details className="leg-avoid-picker"><summary>Vermeiden…</summary><div>{([
                 ['avoidMotorways', 'Autobahnen'], ['avoidToll', 'Maut'], ['avoidFerries', 'Fähren'], ['avoidUnpaved', 'Schotter'], ['avoidTownsAndSignals', 'Orte / Ampeln'],
               ] as const).map(([field, label]) => <label key={field}><input type="checkbox" checked={legSettings!.avoid[field]} onChange={(event) => setLegAvoid(previous.id, point.id, field, event.target.checked)} />{label}</label>)}</div></details></div>}
-              <div className="pearl-compact-row"><button type="button" className="pearl-number" aria-label={`Karte auf ${point.name} zentrieren`} onClick={() => focusPoint(point)}>#{String(index + 1).padStart(2, '0')}</button><button type="button" className="pearl-name-button" onClick={() => { focusPoint(point); setExpandedId(expandedId === point.id ? '' : point.id) }} aria-expanded={!compact || expandedId === point.id}>{point.name}{isReturn ? ' · Heimkehr' : ''}{point.status === 'parked' ? ' · Geparkt' : ''}</button><RoadSurfaceBadge point={point} />
-                <select className="pearl-stay-select" aria-label={`Aufenthalt für ${point.name}`} value={point.stayMinutes} onChange={(event) => { void setStay(point, Number(event.target.value)) }}><option value={point.stayMinutes}>⏱ {point.stayMinutes}m ▾</option>{visitDurations.filter((minutes) => minutes !== point.stayMinutes).map((minutes) => <option key={minutes} value={minutes}>{minutes} Min.</option>)}</select>
-                {!isReturn && <div className="pearl-quick-actions">
-                  <button type="button" className="pearl-drag-handle icon-button" draggable aria-label={`${point.name} per Drag & Drop verschieben`} onDragStart={(event) => { setDraggedId(point.id); event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', point.id) }} onDragEnd={() => { setDraggedId(''); setDropIndex(null) }} onPointerDown={(event) => startTouchDrag(event, point.id)} onPointerMove={updateTouchDrop} onPointerUp={finishTouchDrag} onPointerCancel={finishTouchDrag}><GripVertical size={17} aria-hidden="true" /></button>
+              <div className="pearl-compact-row">
+                {!isReturn && <button type="button" className="pearl-drag-handle icon-button" draggable={!([startId, plan.endPointId].includes(point.id))} disabled={[startId, plan.endPointId].includes(point.id)} title={[startId, plan.endPointId].includes(point.id) ? 'Start und festes Ziel bleiben an ihrer Position' : 'Zum Verschieben ziehen'} aria-label={`${point.name} per Drag & Drop verschieben`} onDragStart={(event) => { setDraggedId(point.id); event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', point.id) }} onDragEnd={() => { setDraggedId(''); setDropIndex(null) }} onPointerDown={(event) => startTouchDrag(event, point.id)} onPointerMove={updateTouchDrop} onPointerUp={finishTouchDrag} onPointerCancel={cancelTouchDrag}><GripVertical size={20} aria-hidden="true" /></button>}
+                <button type="button" className="pearl-number" aria-label={`Karte auf ${point.name} zentrieren`} onClick={() => focusPoint(point)}>#{String(index + 1).padStart(2, '0')}</button>
+                {compact && <RoadSurfaceBadge point={point} variant="dot" />}
+                <button type="button" className="pearl-name-button" onClick={() => { focusPoint(point); setExpandedId(expandedId === point.id ? '' : point.id) }} aria-expanded={!compact || expandedId === point.id}>{point.name}{isReturn ? ' · Heimkehr' : ''}{point.status === 'parked' ? ' · Geparkt' : ''}</button>
+                {!compact && <RoadSurfaceBadge point={point} />}
+              </div>
+              <div className="pearl-quick-actions">
+                <select className="pearl-stay-select" aria-label={`Aufenthalt für ${point.name}`} value={point.stayMinutes} onChange={(event) => { void setStay(point, Number(event.target.value)) }}><option value={point.stayMinutes}>{point.stayMinutes}m</option>{visitDurations.filter((minutes) => minutes !== point.stayMinutes).map((minutes) => <option key={minutes} value={minutes}>{minutes} Min.</option>)}</select>
+                {!isReturn && <>
                   <select className="pearl-move-select" aria-label={`${point.name} direkt verschieben`} value="" onChange={(event) => { if (event.target.value) moveToIndex(point.id, Number(event.target.value)) }}><option value="">→ Nach…</option>{plan.pointIds.map((targetId, targetIndex) => targetId !== point.id && targetId !== startId && targetIndex > plan.pointIds.indexOf(startId) && targetIndex <= (plan.endPointId ? plan.pointIds.indexOf(plan.endPointId) : plan.pointIds.length - 1) ? <option value={targetIndex} key={targetId}>Vor #{String(targetIndex + 1).padStart(2, '0')} · {byId.get(targetId)?.name}</option> : null)}{!plan.endPointId && <option value={plan.pointIds.length}>Ans Kettenende</option>}</select>
                   <button type="button" className="icon-button" disabled={!canMove(index, index - 1)} aria-label={`${point.name} nach oben`} onClick={() => move(index, index - 1)}><ArrowUp size={17} /></button>
                   <button type="button" className="icon-button" disabled={!canMove(index, index + 1)} aria-label={`${point.name} nach unten`} onClick={() => move(index, index + 1)}><ArrowDown size={17} /></button>
                   <button type="button" className="button secondary small" onClick={() => { void mapAction(point, 'park') }}>{point.status === 'parked' ? 'Aktivieren' : 'Parken'}</button>
-                  {index < displayOrdered.length - 1 && <button type="button" className={`button secondary small cut-compact ${cut ? 'is-cut' : ''}`} disabled={index === 0} title={index === 0 ? 'Am Startpunkt kann kein Tag enden' : undefined} aria-pressed={cut} aria-label={index === 0 ? 'Am Startpunkt kann kein Tag enden' : cut ? `Schnitt nach ${point.name} entfernen` : `Hier neuen Tag schneiden nach ${point.name}`} onClick={() => update({ ...plan, cutAfterPointIds: cut ? plan.cutAfterPointIds.filter((id) => id !== point.id) : [...plan.cutAfterPointIds, point.id] }, 'Schnittmarke geändert.')}><Scissors size={15} aria-hidden="true" /></button>}
-                </div>}
+                  {index > 0 && index < displayOrdered.length - 1 && <button type="button" className={`button secondary small cut-compact ${cut ? 'is-cut' : ''}`} aria-pressed={cut} aria-label={cut ? `Schnitt nach ${point.name} entfernen` : `Hier neuen Tag schneiden nach ${point.name}`} onClick={() => update({ ...plan, cutAfterPointIds: cut ? plan.cutAfterPointIds.filter((id) => id !== point.id) : [...plan.cutAfterPointIds, point.id] }, 'Schnittmarke geändert.')}><Scissors size={15} aria-hidden="true" /></button>}
+                </>}
               </div>
               {(!compact || expandedId === point.id) && <div className="pearl-point-details"><small>lat {point.lat}, lon {point.lon} · {point.stayMinutes} Min. Aufenthalt</small>{validCoordinates(point) && <a className="external-link" target="_blank" rel="noopener noreferrer" href={mapsCheckUrl(point)}>Maps-Check</a>}{!isReturn && <PositionAdjustButton point={point} />}</div>}
               {!compact && index < displayOrdered.length - 1 && <button type="button" className={`cut-button ${cut ? 'is-cut' : ''}`} disabled={index === 0} title={index === 0 ? 'Am Startpunkt kann kein Tag enden' : undefined} aria-pressed={cut} aria-label={index === 0 ? 'Am Startpunkt kann kein Tag enden' : cut ? `Schnitt nach ${point.name} entfernen` : `Hier neuen Tag schneiden nach ${point.name}`} onClick={() => update({ ...plan, cutAfterPointIds: cut ? plan.cutAfterPointIds.filter((id) => id !== point.id) : [...plan.cutAfterPointIds, point.id] }, 'Manuelle Schnittmarken geändert.')}><Scissors size={15} aria-hidden="true" />{cut ? 'Tag endet hier · Schnitt entfernen' : 'Hier neuen Tag schneiden'}</button>}

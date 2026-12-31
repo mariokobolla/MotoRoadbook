@@ -1,6 +1,84 @@
 import { expect, test } from '@playwright/test'
 import type { Accommodation, Routepoint, Stage, Trip } from '../../types/tour'
 
+test('desktop sidebar persists and compact pearl cards wrap and support dragging', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 900 })
+  await page.goto('./')
+  await expect(page.getByRole('heading', { name: 'Balkan Test-Tour', exact: true })).toBeVisible()
+  const longName = 'SehrLangerUnunterbrochenerOrtsnameFürDieKompaktePerlenkette'
+  await page.evaluate(async (name) => new Promise<void>((resolve, reject) => {
+    const request = indexedDB.open('MotoRoadbook')
+    request.onerror = () => reject(request.error)
+    request.onsuccess = () => {
+      const database = request.result
+      const transaction = database.transaction('routepoints', 'readwrite')
+      const store = transaction.objectStore('routepoints')
+      const points = store.getAll()
+      points.onsuccess = () => store.put({ ...points.result[1], name, roadSurface: 'unknown', stayMinutes: 180 })
+      transaction.oncomplete = () => { database.close(); resolve() }
+      transaction.onabort = () => { database.close(); reject(transaction.error) }
+    }
+  }), longName)
+  await page.reload()
+  const sidebar = page.locator('.sidebar')
+  await sidebar.getByRole('button', { name: 'Menü einklappen' }).click()
+  expect(await sidebar.evaluate((element) => element.getBoundingClientRect().width)).toBe(64)
+  await expect(sidebar.getByRole('button', { name: 'Perlenkette' })).toHaveAttribute('title', 'Perlenkette')
+  await page.reload()
+  await expect(sidebar.getByRole('button', { name: 'Menü ausklappen' })).toBeVisible()
+  await sidebar.getByRole('button', { name: 'Perlenkette' }).click()
+  await page.getByRole('button', { name: 'Große Karte 70/30' }).click()
+
+  const card = page.locator('.pearl-list > li').filter({ has: page.getByRole('button', { name: longName, exact: true }) })
+  await expect(card.locator('.road-surface-dot')).toHaveAttribute('title', 'Belag unbekannt')
+  await expect(card.getByRole('combobox', { name: `Aufenthalt für ${longName}` })).toContainText('180m')
+  await expect(card.getByRole('button', { name: 'Parken' })).toBeVisible()
+  expect(await card.evaluate((element) => {
+    const row = element.querySelector<HTMLElement>('.pearl-compact-row')!
+    const actions = element.querySelector<HTMLElement>('.pearl-quick-actions')!
+    const name = element.querySelector<HTMLElement>('.pearl-name-button')!
+    return actions.getBoundingClientRect().top >= row.getBoundingClientRect().bottom
+      && name.scrollWidth <= name.clientWidth && name.scrollHeight <= name.clientHeight
+      && element.scrollWidth <= element.clientWidth
+  })).toBe(true)
+  const panel = page.locator('.pearl-list-panel')
+  expect(await panel.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
+  expect(await card.locator('.pearl-quick-actions').evaluate((element) => [...element.children].every((child) => {
+    const bounds = child.getBoundingClientRect(), parent = element.getBoundingClientRect()
+    return bounds.left >= parent.left && bounds.right <= parent.right
+  }))).toBe(true)
+  const cut = card.getByRole('button', { name: `Hier neuen Tag schneiden nach ${longName}` })
+  await cut.click()
+  await expect(card.getByRole('button', { name: `Schnitt nach ${longName} entfernen` })).toHaveClass(/is-cut/)
+
+  const names = page.locator('.pearl-list .pearl-name-button')
+  const before = await names.allTextContents()
+  const source = page.locator('.pearl-list > li').nth(2).locator('.pearl-drag-handle')
+  const target = page.locator('.pearl-list > li').nth(1)
+  await source.scrollIntoViewIfNeeded()
+  await target.scrollIntoViewIfNeeded()
+  const sourceBox = (await source.boundingBox())!
+  const targetBox = (await target.boundingBox())!
+  await page.mouse.move(sourceBox.x + sourceBox.width / 2, sourceBox.y + sourceBox.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(targetBox.x + 20, targetBox.y + 5, { steps: 10 })
+  await page.mouse.move(targetBox.x + 21, targetBox.y + 6)
+  await expect(target).toHaveClass(/pearl-drop-before/)
+  await page.mouse.up()
+  await expect(names).toHaveText([before[0]!, before[2]!, before[1]!, ...before.slice(3)])
+
+  await page.getByRole('button', { name: 'Detail', exact: true }).click()
+  await expect(card.locator('.road-surface')).toContainText('Belag unbekannt')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.getByRole('button', { name: 'Kompakt', exact: true }).click()
+  expect(await panel.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
+  expect(await card.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
+  await page.setViewportSize({ width: 1024, height: 900 })
+  await sidebar.getByRole('button', { name: 'Menü ausklappen' }).click()
+  await page.reload()
+  await expect(sidebar.getByRole('button', { name: 'Menü einklappen' })).toBeVisible()
+})
+
 test('imports, maps, sorts, cuts and edits a plan with persistent offline data', async ({ page, context }) => {
   test.setTimeout(120_000)
   const errors: string[] = []
@@ -80,7 +158,7 @@ test('imports, maps, sorts, cuts and edits a plan with persistent offline data',
   await page.getByRole('spinbutton', { name: 'Max. km pro Tag', exact: true }).fill('20')
   await page.getByRole('button', { name: 'Automatisch in Tage schneiden', exact: true }).click()
   await expect(page.locator('.day-preview')).toHaveCount(2)
-  await expect(page.getByRole('button', { name: 'Am Startpunkt kann kein Tag enden', exact: true })).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'Am Startpunkt kann kein Tag enden', exact: true })).toHaveCount(0)
   const activeCut = page.getByRole('button', { name: 'Ende Tag 1 · Start Tag 2; Schnitt entfernen', exact: true })
   await expect(activeCut).toBeVisible()
   await activeCut.click()

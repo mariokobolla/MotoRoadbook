@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { RoadSurfaceBadge } from '../components/RoadSurfaceBadge'
 import { parseRoutepoint } from './tourValidation'
 import { roadSurfaceClass, roadSurfaceLabels, roadSurfaceWarning } from './roadSurface'
 
@@ -27,5 +30,17 @@ describe('road-surface fields', () => {
     expect(roadSurfaceWarning({ sourceYear: 2021 }, 2024)).toMatch(/erneut prüfen/)
     expect(roadSurfaceWarning({ sourceYear: 2022 }, 2024)).toBeUndefined()
     expect(roadSurfaceWarning({}, 2024)).toBeUndefined()
+  })
+
+  it('renders compact surface dots with accessible details without changing full badges', () => {
+    const point = { roadSurface: 'gravel' as const, roadConditionNote: 'Lose Steine', sourceUrl: 'https://example.com', sourceYear: 2020 }
+    const dot = renderToStaticMarkup(createElement(RoadSurfaceBadge, { point, variant: 'dot' }))
+    expect(dot).toContain('road-surface-dot road-surface-gravel')
+    expect(dot).toContain('aria-label="Schotter / Offroad – Warnung! · Lose Steine · Quelle von 2020')
+    expect(dot).not.toContain('<a')
+    const badge = renderToStaticMarkup(createElement(RoadSurfaceBadge, { point }))
+    expect(badge).toContain('road-surface road-surface-gravel')
+    expect(badge).toContain('href="https://example.com"')
+    expect(renderToStaticMarkup(createElement(RoadSurfaceBadge, { point: {}, variant: 'dot' }))).toContain('title="Belag unbekannt"')
   })
 })
