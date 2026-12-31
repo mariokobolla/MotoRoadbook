@@ -18,7 +18,7 @@ const dayColors = ['#b66b3c', '#326b9a', '#8a5e9c', '#4b8064', '#b08b2c', '#a34d
 type InteractionMode = 'info' | 'tap' | 'draw'
 type PointAction = 'toggle' | 'park'
 
-export default function RouteMap({ points, allPoints, selectedPointIds, cutAfterPointIds = noCuts, streetRoutes, trackSegments, partialTrack = false, gpsPosition, accommodations = noAccommodations, startAccommodationId, endAccommodationId, interactionMode = 'info', onPointAction, onDrawPath, liveStatus, onUndoLast, focusedPointId, researchNotes = noResearchNotes, researchPoints, onOpenResearchNote }: {
+export default function RouteMap({ points, allPoints, selectedPointIds, cutAfterPointIds = noCuts, streetRoutes, trackSegments, partialTrack = false, gpsPosition, accommodations = noAccommodations, startAccommodationId, endAccommodationId, interactionMode = 'info', onPointAction, onDrawPath, liveStatus, onUndoLast, focusedPointId, researchNotes = noResearchNotes, researchPoints, onOpenResearchNote, preferCanvas = true }: {
   points: Routepoint[]
   allPoints?: Routepoint[]
   selectedPointIds?: string[]
@@ -39,6 +39,7 @@ export default function RouteMap({ points, allPoints, selectedPointIds, cutAfter
   researchNotes?: ResearchNote[]
   researchPoints?: Routepoint[]
   onOpenResearchNote?: (note: ResearchNote) => void
+  preferCanvas?: boolean
 }) {
   const container = useRef<HTMLDivElement>(null)
   const map = useRef<L.Map | null>(null)
@@ -71,7 +72,7 @@ export default function RouteMap({ points, allPoints, selectedPointIds, cutAfter
 
   useEffect(() => {
     if (!container.current || invalid || sketch) return
-    const instance = L.map(container.current, { scrollWheelZoom: false, preferCanvas: true }).setView([45, 17], 5)
+    const instance = L.map(container.current, { scrollWheelZoom: false, preferCanvas }).setView([45, 17], 5)
     map.current = instance
     route.current = L.layerGroup().addTo(instance)
     const observer = new ResizeObserver(() => instance.invalidateSize({ pan: false }))
